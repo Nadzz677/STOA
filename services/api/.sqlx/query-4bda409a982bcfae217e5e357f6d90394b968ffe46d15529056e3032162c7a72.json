@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE quotes\n            SET favorites_count = favorites_count + 1\n            WHERE id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "4bda409a982bcfae217e5e357f6d90394b968ffe46d15529056e3032162c7a72"
+}

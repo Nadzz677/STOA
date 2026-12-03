@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE users\n        SET current_streak_days = ?,\n            longest_streak_days = ?,\n            last_active_date = ?,\n            stoic_state_badge = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "75b9ef9f00a8332ac74ac7ec30ea1ead943213f5799102b10b0abc5d3678d5b2"
+}

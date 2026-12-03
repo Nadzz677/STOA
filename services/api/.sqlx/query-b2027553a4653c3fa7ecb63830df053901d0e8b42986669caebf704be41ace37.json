@@ -1,0 +1,154 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT\n            q.id,\n            q.philosopher_id,\n            p.slug AS philosopher_slug,\n            p.name AS philosopher_name,\n            p.short_name AS philosopher_short_name,\n            q.citation,\n            q.source_subtitle,\n            q.body,\n            q.virtue,\n            q.virtue_greek,\n            q.audio_duration_seconds,\n            q.favorites_count,\n            q.is_editors_axiom AS \"is_editors_axiom: bool\",\n            ufq.is_bookmarked AS \"is_bookmarked?: bool\"\n        FROM quotes q\n        INNER JOIN philosophers p ON p.id = q.philosopher_id\n        LEFT JOIN user_favorite_quotes ufq ON ufq.quote_id = q.id AND ufq.user_id = ?\n        WHERE q.philosopher_id = ?\n        ORDER BY q.favorites_count DESC, q.id ASC\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | PRIMARY_KEY | UNSIGNED | AUTO_INCREMENT",
+          "max_size": 20
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "philosopher_id",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED | NO_DEFAULT_VALUE",
+          "max_size": 20
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "philosopher_slug",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | UNIQUE_KEY | NO_DEFAULT_VALUE",
+          "max_size": 256
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "philosopher_name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "max_size": 480
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "philosopher_short_name",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "max_size": 256
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "citation",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL | NO_DEFAULT_VALUE",
+          "max_size": 480
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "source_subtitle",
+        "type_info": {
+          "type": "VarString",
+          "flags": "",
+          "max_size": 480
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "body",
+        "type_info": {
+          "type": "Blob",
+          "flags": "NOT_NULL | MULTIPLE_KEY | BLOB | NO_DEFAULT_VALUE",
+          "max_size": 262140
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "virtue",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL",
+          "max_size": 128
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "virtue_greek",
+        "type_info": {
+          "type": "VarString",
+          "flags": "NOT_NULL",
+          "max_size": 256
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "audio_duration_seconds",
+        "type_info": {
+          "type": "Long",
+          "flags": "UNSIGNED",
+          "max_size": 10
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "favorites_count",
+        "type_info": {
+          "type": "Long",
+          "flags": "NOT_NULL | MULTIPLE_KEY | UNSIGNED",
+          "max_size": 10
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "is_editors_axiom: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "max_size": 1
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "is_bookmarked?: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "",
+          "max_size": 1
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "b2027553a4653c3fa7ecb63830df053901d0e8b42986669caebf704be41ace37"
+}

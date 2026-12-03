@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO user_favorite_quotes (user_id, quote_id, is_bookmarked)\n            VALUES (?, ?, TRUE)\n            ON DUPLICATE KEY UPDATE is_bookmarked = TRUE\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "d858ac9e6458a7279045784a8a8e5ed78813b80f3fa48724fc9f48df7bb24214"
+}

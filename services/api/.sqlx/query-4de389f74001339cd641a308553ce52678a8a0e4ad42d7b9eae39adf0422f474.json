@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            DELETE FROM user_favorite_quotes\n            WHERE user_id = ? AND quote_id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "4de389f74001339cd641a308553ce52678a8a0e4ad42d7b9eae39adf0422f474"
+}

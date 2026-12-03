@@ -1,0 +1,19 @@
+# Dependencies & Build Outputs
+node_modules/
+dist/
+target/
+apps/mobile/src-tauri/gen/
+
+# Environment & Secrets
+.env
+.env.local
+services/api/.env
+.local/
+
+# SQLx Offline / Temp
+.sqlx-temp/
+
+# Logs & OS
+*.log
+.DS_Store
+Thumbs.db

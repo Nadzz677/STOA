@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO user_sessions (user_id, token_hash, device_label, expires_at)\n        VALUES (?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f72559c16bb1cab9fe49477f9d6f77de5a092c03ca9b48e154c871e36d594040"
+}

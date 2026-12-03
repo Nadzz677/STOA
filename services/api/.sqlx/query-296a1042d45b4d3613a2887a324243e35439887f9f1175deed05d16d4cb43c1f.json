@@ -1,0 +1,24 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT is_bookmarked AS \"is_bookmarked: bool\"\n        FROM user_favorite_quotes\n        WHERE user_id = ? AND quote_id = ?\n        LIMIT 1\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "is_bookmarked: bool",
+        "type_info": {
+          "type": "Tiny",
+          "flags": "NOT_NULL",
+          "max_size": 1
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "296a1042d45b4d3613a2887a324243e35439887f9f1175deed05d16d4cb43c1f"
+}

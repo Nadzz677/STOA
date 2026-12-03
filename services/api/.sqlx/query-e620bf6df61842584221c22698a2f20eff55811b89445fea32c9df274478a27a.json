@@ -1,0 +1,24 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT DISTINCT entry_date\n        FROM journal_entries\n        WHERE user_id = ?\n        ORDER BY entry_date DESC\n        LIMIT 14\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "entry_date",
+        "type_info": {
+          "type": "Date",
+          "flags": "NOT_NULL | BINARY | NO_DEFAULT_VALUE",
+          "max_size": 10
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e620bf6df61842584221c22698a2f20eff55811b89445fea32c9df274478a27a"
+}

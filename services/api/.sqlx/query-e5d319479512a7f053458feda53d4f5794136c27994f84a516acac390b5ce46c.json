@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE users\n        SET display_name = ?,\n            morning_reminder_time = ?,\n            evening_reminder_time = ?,\n            preferred_virtue = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "e5d319479512a7f053458feda53d4f5794136c27994f84a516acac390b5ce46c"
+}

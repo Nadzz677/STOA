@@ -1,0 +1,271 @@
+import React from "react";
+import {
+  ArrowRight,
+  BookOpen,
+  ChevronRight,
+  Clock,
+  HeartHandshake,
+  Scale,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+} from "lucide-react";
+import type { LibraryResponseDto } from "../types/api";
+import { WorkCoverIllustration } from "../components/ClassicalArtwork";
+
+interface LibraryScreenProps {
+  data: LibraryResponseDto;
+  selectedCategory: string;
+  searchQuery: string;
+  onSelectCategory: (cat: string) => void;
+  onChangeSearch: (q: string) => void;
+  onOpenWork: (workSlug: string, currentPassageId?: number) => void;
+  onOpenAnthology: (anthologySlug: string) => void;
+  onDrawRandom: () => void;
+}
+
+const ANTHOLOGY_ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+  "heart-hand": HeartHandshake,
+  sun: Sun,
+  scale: Scale,
+};
+
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({
+  data,
+  selectedCategory,
+  searchQuery,
+  onSelectCategory,
+  onChangeSearch,
+  onOpenWork,
+  onOpenAnthology,
+  onDrawRandom,
+}) => {
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <section>
+        <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+          <BookOpen className="h-3.5 w-3.5" />
+          CANONICAL ARCHIVE
+        </div>
+        <h1 className="mt-1 font-serif text-[32px] leading-tight font-medium text-ink">
+          Classical Texts &amp; Passages
+        </h1>
+        <p className="mt-1.5 text-sm leading-relaxed text-ink-secondary">
+          Ancient wisdom structured for contemporary clarity and mindful daily inquiry.
+        </p>
+      </section>
+
+      {/* Search & Category Chips */}
+      <section className="space-y-3">
+        <div className="relative flex items-center">
+          <Search className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-muted" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onChangeSearch(e.target.value)}
+            placeholder="Search passages, themes, or books..."
+            className="w-full rounded-xl border border-stone-border bg-surface py-2.5 pr-10 pl-10 text-sm text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
+          />
+          <SlidersHorizontal className="pointer-events-none absolute right-3.5 h-4 w-4 text-ink-muted" />
+        </div>
+
+        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
+          {data.categories.map((cat) => {
+            const active = selectedCategory === cat;
+            return (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => onSelectCategory(cat)}
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-[11px] font-bold tracking-[0.06em] uppercase transition ${
+                  active
+                    ? "border-ink bg-ink text-surface"
+                    : "border-stone-border bg-surface text-ink-secondary hover:border-bronze/50"
+                }`}
+              >
+                {cat}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Active Reading Progress */}
+      {data.activeProgress && (
+        <section className="rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
+          <div className="flex items-center justify-between">
+            <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-ink-secondary uppercase">
+              <span className="h-1.5 w-1.5 rounded-full bg-bronze" />
+              {data.activeProgress.status === "COMPLETED" ? "COMPLETED" : "IN PROGRESS"}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
+              <Clock className="h-3 w-3" />
+              {data.activeProgress.minutesRemaining} min left
+            </span>
+          </div>
+
+          <div className="mt-3 text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+            {data.activeProgress.philosopherName}
+          </div>
+          <h2 className="mt-0.5 font-serif text-2xl font-medium text-ink">
+            {data.activeProgress.workTitle}
+          </h2>
+          <p className="font-serif text-xs italic text-ink-muted">
+            {data.activeProgress.sectionRef}
+          </p>
+
+          <div className="mt-3.5 rounded-xl bg-stone-recessed/70 p-3.5 font-serif text-sm leading-relaxed italic text-ink-secondary">
+            {data.activeProgress.excerpt}
+          </div>
+
+          <div className="mt-4">
+            <div className="flex items-center justify-between text-xs">
+              <span className="text-ink-muted">Reading progress</span>
+              <span className="font-semibold text-ink">
+                {data.activeProgress.progressPercent}%
+              </span>
+            </div>
+            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-stone-recessed">
+              <div
+                className="h-full rounded-full bg-ink transition-all duration-300"
+                style={{ width: `${data.activeProgress.progressPercent}%` }}
+              />
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() =>
+              onOpenWork(
+                data.activeProgress!.workSlug,
+                data.activeProgress!.currentPassageId
+              )
+            }
+            className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-ink py-3 text-sm font-semibold text-surface transition hover:bg-ink/90"
+          >
+            Resume Reading
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        </section>
+      )}
+
+      {/* Canonical Works 2x2 Grid */}
+      <section>
+        <div className="mb-3 flex items-end justify-between">
+          <div>
+            <h2 className="font-serif text-2xl font-medium text-ink">Canonical Works</h2>
+            <p className="text-xs text-ink-muted">The pillars of Roman &amp; Greek Stoicism</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onSelectCategory("ALL")}
+            className="text-[10px] font-bold tracking-[0.1em] text-bronze uppercase"
+          >
+            SEE ALL
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          {data.canonicalWorks.map((work) => (
+            <article
+              key={work.id}
+              className="flex flex-col justify-between rounded-2xl border border-stone-border bg-surface p-3 shadow-[0_2px_8px_rgba(35,31,27,0.03)]"
+            >
+              <div>
+                <div className="relative">
+                  <WorkCoverIllustration theme={work.coverTheme} />
+                  <span className="absolute top-2 left-2 rounded-md bg-surface/95 px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs">
+                    {work.workTypeBadge}
+                  </span>
+                </div>
+                <div className="mt-2.5 text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
+                  {work.philosopherName}
+                </div>
+                <h3 className="mt-0.5 font-serif text-[17px] leading-snug font-medium text-ink">
+                  {work.title}
+                </h3>
+                <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-ink-muted">
+                  {work.synopsis}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => onOpenWork(work.slug)}
+                className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.08em] text-bronze uppercase hover:text-bronze-hover"
+              >
+                OPEN SCROLL
+                <ArrowRight className="h-3 w-3" />
+              </button>
+            </article>
+          ))}
+        </div>
+      </section>
+
+      {/* Thematic Anthologies */}
+      <section>
+        <div className="mb-3 flex items-end justify-between">
+          <div>
+            <h2 className="font-serif text-2xl font-medium text-ink">Thematic Anthologies</h2>
+            <p className="text-xs text-ink-muted">Guided paths grouped by life challenges</p>
+          </div>
+          <span className="text-[10px] font-bold tracking-[0.1em] text-bronze uppercase">
+            {data.anthologies.length} CURATIONS
+          </span>
+        </div>
+
+        <div className="space-y-2.5">
+          {data.anthologies.map((anthology) => {
+            const Icon = ANTHOLOGY_ICONS[anthology.iconKey] ?? Sparkles;
+            return (
+              <button
+                key={anthology.id}
+                type="button"
+                onClick={() => onOpenAnthology(anthology.slug)}
+                className="flex w-full items-center justify-between rounded-2xl border border-stone-border bg-surface p-3.5 text-left transition hover:border-bronze/50"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-terracotta-wash text-bronze">
+                    <Icon className="h-4.5 w-4.5" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-ink">{anthology.title}</div>
+                    <div className="text-xs text-ink-muted">{anthology.subtitleMeta}</div>
+                  </div>
+                </div>
+                <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" />
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Random Fragment Drawer */}
+      <section className="flex items-center justify-between gap-3 rounded-2xl border border-stone-border bg-stone-recessed/80 p-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-terracotta-wash text-bronze">
+            <BookOpen className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+              RANDOM FRAGMENT
+            </div>
+            <p className="text-xs leading-snug text-ink-secondary">
+              Let chance deliver your noon contemplation.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onDrawRandom}
+          className="shrink-0 rounded-xl border border-stone-border bg-surface px-4 py-2 text-[11px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs transition hover:border-bronze"
+        >
+          DRAW
+        </button>
+      </section>
+    </div>
+  );
+};

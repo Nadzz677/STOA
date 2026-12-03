@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO journal_entries (\n            user_id,\n            entry_date,\n            routine_type,\n            prompt_text,\n            controlled_reactions,\n            controlled_intentions,\n            controlled_efforts,\n            reactions_note,\n            intentions_note,\n            efforts_note,\n            general_reflection\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ON DUPLICATE KEY UPDATE\n            controlled_reactions = ?,\n            controlled_intentions = ?,\n            controlled_efforts = ?,\n            reactions_note = ?,\n            intentions_note = ?,\n            efforts_note = ?,\n            general_reflection = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 18
+    },
+    "nullable": []
+  },
+  "hash": "c78bcca70bb2e525c5bfa8aeeb4f5516361041c80fce27c6fe2a2fcd71960d35"
+}

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE quotes\n            SET favorites_count = CASE\n                WHEN favorites_count > 0 THEN favorites_count - 1\n                ELSE 0\n            END\n            WHERE id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "3d9c916c88eeb49e532ea2af57fd48086528f4a22381bf5877c44ca114bb67f4"
+}

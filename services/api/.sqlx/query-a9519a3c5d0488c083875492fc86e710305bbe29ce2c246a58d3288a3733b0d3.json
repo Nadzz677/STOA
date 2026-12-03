@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO user_reading_progress (\n            user_id,\n            work_id,\n            current_passage_id,\n            progress_percent,\n            minutes_remaining,\n            status\n        )\n        VALUES (?, ?, ?, ?, ?, ?)\n        ON DUPLICATE KEY UPDATE\n            current_passage_id = ?,\n            progress_percent = ?,\n            minutes_remaining = ?,\n            status = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "a9519a3c5d0488c083875492fc86e710305bbe29ce2c246a58d3288a3733b0d3"
+}

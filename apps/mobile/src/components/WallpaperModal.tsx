@@ -1,0 +1,294 @@
+import React, { useState } from "react";
+import { Download, Sparkles, X } from "lucide-react";
+import type { QuoteDto } from "../types/api";
+
+interface WallpaperModalProps {
+  quote: QuoteDto | null;
+  onClose: () => void;
+}
+
+const THEMES = [
+  {
+    id: "parchment",
+    label: "Parchment",
+    bg: "#FAF7F2",
+    text: "#231F1B",
+    accent: "#8E5320",
+    frame: "#DFD5C3",
+    grain: "rgba(35, 31, 27, 0.03)",
+  },
+  {
+    id: "obsidian",
+    label: "Obsidian",
+    bg: "#1E1A17",
+    text: "#FAF7F2",
+    accent: "#D5A676",
+    frame: "#3C332B",
+    grain: "rgba(255, 255, 255, 0.03)",
+  },
+  {
+    id: "terracotta",
+    label: "Terracotta",
+    bg: "#F4E4D5",
+    text: "#2B2118",
+    accent: "#8E5320",
+    frame: "#DEC3AA",
+    grain: "rgba(92, 54, 24, 0.035)",
+  },
+] as const;
+
+const ASPECTS = [
+  {
+    id: "lockscreen",
+    label: "Lock Screen (9:16)",
+    width: 1080,
+    height: 1920,
+    previewClass: "aspect-[9/14]",
+  },
+  {
+    id: "editorial",
+    label: "Editorial Post (4:5)",
+    width: 1080,
+    height: 1350,
+    previewClass: "aspect-[4/5]",
+  },
+] as const;
+
+function wrapCanvasLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const words = text.split(/\s+/);
+  const lines: string[] = [];
+  let current = "";
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      current = candidate;
+    } else {
+      if (current) lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }) => {
+  const [themeIndex, setThemeIndex] = useState(0);
+  const [aspectIndex, setAspectIndex] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const [downloaded, setDownloaded] = useState(false);
+
+  if (!quote) return null;
+
+  const theme = THEMES[themeIndex];
+  const aspect = ASPECTS[aspectIndex];
+
+  const handleExportPng = async () => {
+    setExporting(true);
+    try {
+      if (document.fonts?.ready) {
+        await document.fonts.ready;
+      }
+
+      const canvas = document.createElement("canvas");
+      canvas.width = aspect.width;
+      canvas.height = aspect.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
+
+      // Base background
+      ctx.fillStyle = theme.bg;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle paper grain speckles
+      ctx.fillStyle = theme.grain;
+      for (let i = 0; i < 4200; i += 1) {
+        const gx = ((i * 7919) % canvas.width);
+        const gy = ((i * 104729) % canvas.height);
+        ctx.fillRect(gx, gy, 2, 2);
+      }
+
+      // Outer and inner classical hairline borders
+      const pad = 54;
+      ctx.strokeStyle = theme.frame;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2);
+      ctx.strokeRect(
+        pad + 14,
+        pad + 14,
+        canvas.width - (pad + 14) * 2,
+        canvas.height - (pad + 14) * 2
+      );
+
+      // Header emblem + STOA • Virtue
+      const topY = aspect.id === "lockscreen" ? 260 : 170;
+      ctx.fillStyle = theme.accent;
+      ctx.textAlign = "center";
+      ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(
+        `STOA  •  ${quote.virtueGreek.toUpperCase()}`,
+        canvas.width / 2,
+        topY
+      );
+
+      // Minimalist Doric pediment divider
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2 - 48, topY + 34);
+      ctx.lineTo(canvas.width / 2 + 48, topY + 34);
+      ctx.stroke();
+
+      // Main centered quote body
+      const quoteFontSize = quote.body.length > 110 ? 52 : 60;
+      const lineHeight = Math.round(quoteFontSize * 1.42);
+      ctx.font = `400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
+      ctx.fillStyle = theme.text;
+      const lines = wrapCanvasLines(ctx, `“${quote.body}”`, canvas.width - 230);
+      const totalTextHeight = lines.length * lineHeight;
+      const startY = canvas.height / 2 - totalTextHeight / 2 + lineHeight * 0.35;
+
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, canvas.width / 2, startY + idx * lineHeight);
+      });
+
+      // Bottom rule, author & citation
+      const footerY = aspect.id === "lockscreen" ? canvas.height - 290 : canvas.height - 190;
+      ctx.strokeStyle = theme.accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(canvas.width / 2 - 36, footerY - 56);
+      ctx.lineTo(canvas.width / 2 + 36, footerY - 56);
+      ctx.stroke();
+
+      ctx.fillStyle = theme.text;
+      ctx.font = '500 34px "Newsreader", Georgia, serif';
+      ctx.fillText(quote.philosopherName, canvas.width / 2, footerY);
+
+      ctx.fillStyle = theme.accent;
+      ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+      ctx.fillText(quote.citation.toUpperCase(), canvas.width / 2, footerY + 42);
+
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, "image/png")
+      );
+      if (!blob) return;
+
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `stoa-${quote.philosopherSlug}-${aspect.id}.png`;
+      link.click();
+      URL.revokeObjectURL(url);
+
+      setDownloaded(true);
+      window.setTimeout(() => setDownloaded(false), 2400);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-[2px]"
+      role="dialog"
+      aria-modal="true"
+    >
+      <div className="max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-stone-border bg-parchment p-5 shadow-2xl">
+        <div className="mb-3 flex items-center justify-between">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.12em] text-bronze uppercase">
+            <Sparkles className="h-3.5 w-3.5" />
+            High-Res Wallpaper Craft
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close wallpaper exporter"
+            className="rounded-full border border-stone-border bg-surface p-1.5 text-ink-secondary"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Aspect ratio selector */}
+        <div className="mb-3 flex gap-2">
+          {ASPECTS.map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => setAspectIndex(idx)}
+              className={`flex-1 rounded-xl border py-1.5 text-[11px] font-semibold transition ${
+                idx === aspectIndex
+                  ? "border-bronze bg-terracotta-wash text-bronze"
+                  : "border-stone-border bg-surface text-ink-secondary"
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
+        </div>
+
+        <div
+          className={`mx-auto flex w-full max-w-[260px] flex-col justify-between rounded-2xl border p-6 text-center shadow-inner transition-colors ${aspect.previewClass}`}
+          style={{
+            backgroundColor: theme.bg,
+            color: theme.text,
+            borderColor: theme.frame,
+          }}
+        >
+          <div
+            className="text-[10px] font-semibold tracking-[0.2em] uppercase"
+            style={{ color: theme.accent }}
+          >
+            STOA • {quote.virtueGreek}
+          </div>
+          <p className="font-serif text-lg leading-relaxed">“{quote.body}”</p>
+          <div>
+            <div className="font-serif text-sm font-medium">{quote.philosopherName}</div>
+            <div
+              className="mt-0.5 text-[10px] tracking-[0.14em] uppercase"
+              style={{ color: theme.accent }}
+            >
+              {quote.citation}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-4 flex gap-2">
+          {THEMES.map((t, idx) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setThemeIndex(idx)}
+              className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${
+                idx === themeIndex
+                  ? "border-ink bg-ink text-surface"
+                  : "border-stone-border bg-surface text-ink-secondary"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={handleExportPng}
+          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-bronze py-3 text-sm font-semibold text-surface transition hover:bg-bronze-hover disabled:opacity-60"
+        >
+          <Download className="h-4 w-4" />
+          {exporting
+            ? "Rendering PNG..."
+            : downloaded
+              ? `Saved ${aspect.width}×${aspect.height} PNG`
+              : `Export ${aspect.width}×${aspect.height} PNG`}
+        </button>
+      </div>
+    </div>
+  );
+};
