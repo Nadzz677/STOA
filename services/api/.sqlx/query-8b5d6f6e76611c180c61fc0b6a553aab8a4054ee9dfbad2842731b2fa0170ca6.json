@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO daily_curations (\n            day_number, publish_date, virtue, virtue_greek,\n            philosopher_id, work_id, source_citation, axiom_text,\n            discourse_title, discourse_body, estimated_read_minutes, status\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 12
+    },
+    "nullable": []
+  },
+  "hash": "8b5d6f6e76611c180c61fc0b6a553aab8a4054ee9dfbad2842731b2fa0170ca6"
+}

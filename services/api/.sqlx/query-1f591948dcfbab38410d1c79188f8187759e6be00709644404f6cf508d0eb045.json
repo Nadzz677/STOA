@@ -1,0 +1,24 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        SELECT COUNT(*) AS \"count!: i64\"\n        FROM daily_curations\n        WHERE status IN ('PUBLISHED', 'SCHEDULED')\n          AND publish_date >= CURRENT_DATE()\n        ",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "count!: i64",
+        "type_info": {
+          "type": "LongLong",
+          "flags": "NOT_NULL | BINARY",
+          "max_size": 21
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "1f591948dcfbab38410d1c79188f8187759e6be00709644404f6cf508d0eb045"
+}

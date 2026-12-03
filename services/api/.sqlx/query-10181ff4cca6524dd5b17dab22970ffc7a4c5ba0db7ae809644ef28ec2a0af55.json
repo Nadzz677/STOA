@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE daily_curations\n        SET day_number = ?,\n            publish_date = ?,\n            virtue = ?,\n            virtue_greek = ?,\n            philosopher_id = ?,\n            work_id = ?,\n            source_citation = ?,\n            axiom_text = ?,\n            discourse_title = ?,\n            discourse_body = ?,\n            estimated_read_minutes = ?,\n            status = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 13
+    },
+    "nullable": []
+  },
+  "hash": "10181ff4cca6524dd5b17dab22970ffc7a4c5ba0db7ae809644ef28ec2a0af55"
+}

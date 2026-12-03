@@ -129,7 +129,7 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
         </div>
 
         {/* Scrollable Passage Body */}
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
           <div className={`space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}>
             {passage.bodyText.split("\n\n").map((para, index) => (
               <p key={index}>{para}</p>

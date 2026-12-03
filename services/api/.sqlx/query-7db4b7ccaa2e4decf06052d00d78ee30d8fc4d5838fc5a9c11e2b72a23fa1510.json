@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM daily_curations WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "7db4b7ccaa2e4decf06052d00d78ee30d8fc4d5838fc5a9c11e2b72a23fa1510"
+}

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   ArrowRight,
   BookOpen,
@@ -41,6 +41,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onOpenAnthology,
   onDrawRandom,
 }) => {
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const hasActiveFilter = selectedCategory !== "ALL";
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -66,30 +69,63 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             value={searchQuery}
             onChange={(e) => onChangeSearch(e.target.value)}
             placeholder="Search passages, themes, or books..."
-            className="w-full rounded-xl border border-stone-border bg-surface py-2.5 pr-10 pl-10 text-sm text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
+            className="w-full rounded-xl border border-stone-border bg-surface py-2.5 pr-12 pl-10 text-sm text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
           />
-          <SlidersHorizontal className="pointer-events-none absolute right-3.5 h-4 w-4 text-ink-muted" />
+          <button
+            type="button"
+            onClick={() => setFiltersOpen((prev) => !prev)}
+            aria-label="Toggle category filters"
+            aria-expanded={filtersOpen}
+            className={`absolute right-2 flex h-8 w-8 items-center justify-center rounded-lg transition ${
+              filtersOpen || hasActiveFilter
+                ? "bg-terracotta-wash text-bronze"
+                : "text-ink-muted hover:bg-stone-recessed hover:text-ink"
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            {hasActiveFilter && (
+              <span className="absolute top-1.5 right-1.5 h-1.5 w-1.5 rounded-full bg-bronze" />
+            )}
+          </button>
         </div>
 
-        <div className="no-scrollbar flex gap-2 overflow-x-auto pb-1">
-          {data.categories.map((cat) => {
-            const active = selectedCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => onSelectCategory(cat)}
-                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-[11px] font-bold tracking-[0.06em] uppercase transition ${
-                  active
-                    ? "border-ink bg-ink text-surface"
-                    : "border-stone-border bg-surface text-ink-secondary hover:border-bronze/50"
-                }`}
-              >
-                {cat}
-              </button>
-            );
-          })}
-        </div>
+        {filtersOpen && (
+          <div className="rounded-2xl border border-stone-border bg-surface p-3 shadow-xs">
+            <div className="mb-2 flex items-center justify-between">
+              <span className="text-[10px] font-bold tracking-[0.1em] text-ink-muted uppercase">
+                Filter by Theme
+              </span>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory("ALL")}
+                  className="text-[11px] font-semibold text-bronze"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {data.categories.map((cat) => {
+                const active = selectedCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => onSelectCategory(cat)}
+                    className={`rounded-full border px-3 py-1 text-[11px] font-bold tracking-[0.06em] uppercase transition ${
+                      active
+                        ? "border-ink bg-ink text-surface"
+                        : "border-stone-border bg-parchment text-ink-secondary hover:border-bronze/50"
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Active Reading Progress */}
@@ -155,7 +191,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       <section>
         <div className="mb-3 flex items-end justify-between">
           <div>
-            <h2 className="font-serif text-2xl font-medium text-ink">Canonical Works</h2>
+            <div className="flex items-baseline gap-2">
+              <h2 className="font-serif text-2xl font-medium text-ink">Canonical Works</h2>
+              <span className="text-[10px] font-bold tracking-[0.08em] text-ink-muted uppercase">
+                {data.canonicalWorks.length} WORKS
+              </span>
+            </div>
             <p className="text-xs text-ink-muted">The pillars of Roman &amp; Greek Stoicism</p>
           </div>
           <button

@@ -71,7 +71,7 @@ export const PhilosopherProfileSheet: React.FC<PhilosopherProfileSheetProps> = (
         </div>
 
         {/* Scrollable Content */}
-        <div className="flex-1 space-y-5 overflow-y-auto px-6 py-5">
+        <div className="flex-1 space-y-5 overflow-y-auto overscroll-contain px-6 py-5">
           {philosopher.spotlightQuote && (
             <div className="rounded-2xl border border-stone-border bg-surface p-4">
               <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">

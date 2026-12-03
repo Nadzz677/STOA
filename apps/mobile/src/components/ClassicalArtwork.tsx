@@ -83,6 +83,38 @@ export const WorkCoverIllustration: React.FC<{ theme: string }> = ({ theme }) =>
           ))}
         </svg>
       );
+    case "stoa-porch":
+      return (
+        <svg viewBox="0 0 180 110" className="h-24 w-full rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="180" height="110" fill="#E9DEC9" />
+          <polygon points="18,30 90,12 162,30" fill="#8C735B" />
+          <rect x="20" y="30" width="140" height="7" fill="#6F573F" />
+          <rect x="14" y="88" width="152" height="12" rx="1.5" fill="#B79E82" />
+          {[32, 60, 90, 120, 148].map((x) => (
+            <g key={x}>
+              <rect x={x - 5} y="37" width="10" height="51" fill="#F5EDE0" />
+              <rect x={x - 7} y="37" width="14" height="3.5" fill="#D5C2A8" />
+              <rect x={x - 7} y="85" width="14" height="3.5" fill="#C4AE91" />
+            </g>
+          ))}
+        </svg>
+      );
+    case "laurel":
+      return (
+        <svg viewBox="0 0 180 110" className="h-24 w-full rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="180" height="110" fill="#E3E6DC" />
+          <circle cx="90" cy="54" r="30" fill="none" stroke="#8C9776" strokeWidth="2.5" strokeDasharray="3 3" />
+          <path d="M90 82C72 78 60 63 62 44c2-11 9-19 16-22" fill="none" stroke="#5F6F4E" strokeWidth="3" strokeLinecap="round" />
+          <path d="M90 82c18-4 30-19 28-38-2-11-9-19-16-22" fill="none" stroke="#5F6F4E" strokeWidth="3" strokeLinecap="round" />
+          {[
+            [62, 58], [60, 44], [66, 31], [76, 23],
+            [118, 58], [120, 44], [114, 31], [104, 23],
+          ].map(([cx, cy], idx) => (
+            <circle key={idx} cx={cx} cy={cy} r="5.5" fill={idx % 2 === 0 ? "#778862" : "#96A57E"} />
+          ))}
+          <circle cx="90" cy="54" r="10" fill="#EFE8DA" stroke="#B69D82" strokeWidth="2" />
+        </svg>
+      );
     default:
       return (
         <svg viewBox="0 0 180 110" className="h-24 w-full rounded-xl" preserveAspectRatio="xMidYMid slice" aria-hidden="true">

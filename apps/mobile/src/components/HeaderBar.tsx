@@ -8,27 +8,11 @@ interface HeaderBarProps {
   onOpenProfile: () => void;
 }
 
-export const HeaderBar: React.FC<HeaderBarProps> = ({ user, source, onOpenProfile }) => {
+export const HeaderBar: React.FC<HeaderBarProps> = ({ user, onOpenProfile }) => {
   return (
-    <header className="sticky top-0 z-30 border-b border-stone-border bg-parchment/95 px-4 py-3 backdrop-blur-sm">
+    <header className="sticky top-0 z-30 border-b border-stone-border bg-parchment/95 px-4 pt-[max(env(safe-area-inset-top),2.25rem)] pb-3 backdrop-blur-sm sm:pt-3">
       <div className="mx-auto flex max-w-md items-center justify-between">
-        <div className="w-24">
-          <span
-            className="inline-flex items-center gap-1 rounded-full border border-stone-border bg-stone-recessed/80 px-2 py-0.5 text-[10px] font-semibold tracking-wider text-ink-muted uppercase"
-            title={
-              source === "live"
-                ? "Connected to STOA Rust API"
-                : "Using local canonical Stoic seed"
-            }
-          >
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${
-                source === "live" ? "bg-emerald-600" : "bg-bronze"
-              }`}
-            />
-            {source === "live" ? "LIVE" : "CANON"}
-          </span>
-        </div>
+        <div className="w-24" aria-hidden="true" />
 
         <div className="text-center font-serif text-[22px] font-medium tracking-[0.14em] text-ink">
           STOA

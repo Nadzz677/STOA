@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO philosophers (\n            slug, name, short_name, role_epithet, era, era_label,\n            origin_city, lifespan, sort_year, bio, core_focus,\n            spotlight_quote, spotlight_quote_ref, masterpiece_label,\n            masterpiece_title, masterpiece_meta, is_spotlight\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 17
+    },
+    "nullable": []
+  },
+  "hash": "d2053a7b7349e86ad9947b5d30e6fe3d4608e071d957724bfb1c7cbcec6da021"
+}

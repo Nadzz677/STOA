@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE passages\n        SET work_id = ?,\n            section_ref = ?,\n            title = ?,\n            excerpt = ?,\n            body_text = ?,\n            estimated_read_minutes = ?,\n            category = ?,\n            sequence_order = ?,\n            is_daily_discourse = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 10
+    },
+    "nullable": []
+  },
+  "hash": "c3e813cfb5c9e09851d3e3156564c17b1e45e6535dae2498e72fee8faf69b96f"
+}

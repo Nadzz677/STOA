@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO anthologies (\n            slug, title, subtitle_meta, description, icon_key, curated_count, sort_order\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": []
+  },
+  "hash": "51219d3e1ebe0a38a2b0f5430cc2212a3d35f0dc686dbbed20846a5c21abfef8"
+}

@@ -83,10 +83,10 @@ pub async fn get_today(
     })
     .collect();
 
-    let virtue_name = axiom_row.virtue.clone();
-    let virtue_greek = axiom_row.virtue_greek.clone();
+    let mut virtue_name = axiom_row.virtue.clone();
+    let mut virtue_greek = axiom_row.virtue_greek.clone();
 
-    let axiom_of_the_day = QuoteDto {
+    let mut axiom_of_the_day = QuoteDto {
         id: axiom_row.id,
         philosopher_id: axiom_row.philosopher_id,
         philosopher_slug: axiom_row.philosopher_slug,
@@ -129,7 +129,7 @@ pub async fn get_today(
     .await?
     .ok_or_else(|| AppError::NotFound("Daily discourse not found".to_string()))?;
 
-    let daily_discourse = PassageDetailDto {
+    let mut daily_discourse = PassageDetailDto {
         id: discourse_row.id,
         work_id: discourse_row.work_id,
         work_title: discourse_row.work_title,
@@ -142,6 +142,60 @@ pub async fn get_today(
         audio_duration_seconds: discourse_row.audio_duration_seconds,
         category: discourse_row.category,
     };
+
+    let published_curation = sqlx::query!(
+        r#"
+        SELECT
+            dc.virtue,
+            dc.virtue_greek,
+            dc.philosopher_id,
+            p.slug AS philosopher_slug,
+            p.name AS philosopher_name,
+            p.short_name AS philosopher_short_name,
+            dc.work_id,
+            dc.source_citation,
+            dc.axiom_text,
+            dc.discourse_title,
+            dc.discourse_body,
+            dc.estimated_read_minutes
+        FROM daily_curations dc
+        INNER JOIN philosophers p ON p.id = dc.philosopher_id
+        WHERE dc.status = 'PUBLISHED'
+          AND dc.publish_date <= CURRENT_DATE()
+        ORDER BY dc.publish_date DESC, dc.id DESC
+        LIMIT 1
+        "#
+    )
+    .fetch_optional(&state.db)
+    .await?;
+
+    if let Some(cur) = published_curation {
+        virtue_name = cur.virtue.clone();
+        virtue_greek = cur.virtue_greek.clone();
+        axiom_of_the_day.philosopher_id = cur.philosopher_id;
+        axiom_of_the_day.philosopher_slug = cur.philosopher_slug;
+        axiom_of_the_day.philosopher_name = cur.philosopher_name.clone();
+        axiom_of_the_day.philosopher_short_name = cur.philosopher_short_name;
+        axiom_of_the_day.citation = cur.source_citation.clone();
+        axiom_of_the_day.body = cur.axiom_text;
+        axiom_of_the_day.virtue = cur.virtue;
+        axiom_of_the_day.virtue_greek = cur.virtue_greek;
+
+        daily_discourse.philosopher_name = cur.philosopher_name;
+        daily_discourse.section_ref = cur.source_citation;
+        daily_discourse.title = cur.discourse_title;
+        let first_line = cur
+            .discourse_body
+            .lines()
+            .next()
+            .unwrap_or(&cur.discourse_body);
+        daily_discourse.excerpt = first_line.chars().take(180).collect();
+        daily_discourse.body_text = cur.discourse_body;
+        daily_discourse.estimated_read_minutes = cur.estimated_read_minutes;
+        if let Some(wid) = cur.work_id {
+            daily_discourse.work_id = wid;
+        }
+    }
 
     let journal_row = sqlx::query!(
         r#"

@@ -12,7 +12,7 @@ use axum::{
         header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
         HeaderValue, Method,
     },
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
     Router,
 };
 use sqlx::mysql::MySqlPoolOptions;
@@ -49,6 +49,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allowed_origins = [
         HeaderValue::from_static("http://localhost:5173"),
         HeaderValue::from_static("http://127.0.0.1:5173"),
+        HeaderValue::from_static("http://localhost:5174"),
+        HeaderValue::from_static("http://127.0.0.1:5174"),
         HeaderValue::from_static("tauri://localhost"),
         HeaderValue::from_static("http://tauri.localhost"),
         HeaderValue::from_static("https://tauri.localhost"),
@@ -102,6 +104,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/figures", get(routes::figures::get_figures))
         .route("/api/figures/:slug", get(routes::figures::get_figure_detail))
+        .route("/api/admin/overview", get(routes::admin::get_admin_overview))
+        .route("/api/admin/curations", post(routes::admin::create_curation))
+        .route(
+            "/api/admin/curations/:id",
+            put(routes::admin::update_curation).delete(routes::admin::delete_curation),
+        )
+        .route("/api/admin/quotes", post(routes::admin::create_quote))
+        .route(
+            "/api/admin/quotes/:id",
+            put(routes::admin::update_quote).delete(routes::admin::delete_quote),
+        )
+        .route("/api/admin/passages", post(routes::admin::create_passage))
+        .route(
+            "/api/admin/passages/:id",
+            put(routes::admin::update_passage).delete(routes::admin::delete_passage),
+        )
+        .route("/api/admin/philosophers", post(routes::admin::create_philosopher))
+        .route(
+            "/api/admin/philosophers/:id",
+            put(routes::admin::update_philosopher).delete(routes::admin::delete_philosopher),
+        )
+        .route("/api/admin/anthologies", post(routes::admin::create_anthology))
+        .route(
+            "/api/admin/anthologies/:id",
+            put(routes::admin::update_anthology).delete(routes::admin::delete_anthology),
+        )
+        .route("/api/admin/tags", post(routes::admin::create_tag))
+        .route("/api/admin/tags/:id", delete(routes::admin::delete_tag))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);

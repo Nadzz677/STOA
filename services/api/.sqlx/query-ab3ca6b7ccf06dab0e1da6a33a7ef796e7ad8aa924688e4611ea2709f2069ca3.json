@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "INSERT INTO tags (slug, name, category) VALUES (?, ?, ?)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 3
+    },
+    "nullable": []
+  },
+  "hash": "ab3ca6b7ccf06dab0e1da6a33a7ef796e7ad8aa924688e4611ea2709f2069ca3"
+}

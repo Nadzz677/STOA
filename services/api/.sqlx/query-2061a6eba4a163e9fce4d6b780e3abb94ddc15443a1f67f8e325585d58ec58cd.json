@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE quotes\n        SET philosopher_id = ?,\n            work_id = ?,\n            citation = ?,\n            source_subtitle = ?,\n            body = ?,\n            virtue = ?,\n            virtue_greek = ?,\n            is_editors_axiom = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "2061a6eba4a163e9fce4d6b780e3abb94ddc15443a1f67f8e325585d58ec58cd"
+}

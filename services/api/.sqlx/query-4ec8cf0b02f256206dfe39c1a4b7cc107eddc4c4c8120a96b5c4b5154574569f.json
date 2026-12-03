@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO passages (\n            work_id, section_ref, title, excerpt, body_text,\n            estimated_read_minutes, category, sequence_order, is_daily_discourse\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "4ec8cf0b02f256206dfe39c1a4b7cc107eddc4c4c8120a96b5c4b5154574569f"
+}

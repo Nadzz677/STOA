@@ -1,0 +1,24 @@
+{
+  "db_name": "MySQL",
+  "query": "SELECT MAX(publish_date) AS max_date FROM daily_curations",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "max_date",
+        "type_info": {
+          "type": "Date",
+          "flags": "",
+          "max_size": 40
+        }
+      }
+    ],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "fd01343101517235c5dc22fdde78133e83574906fa73990f3967fb84d73ab5af"
+}

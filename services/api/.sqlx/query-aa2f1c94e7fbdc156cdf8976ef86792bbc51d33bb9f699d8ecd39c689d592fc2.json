@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM passages WHERE id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "aa2f1c94e7fbdc156cdf8976ef86792bbc51d33bb9f699d8ecd39c689d592fc2"
+}

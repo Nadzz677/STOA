@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM quote_tags WHERE quote_id = ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "081333b586f0086187de963b8109bc1fa96df8588cf28e7580b04d5f04ee1ca3"
+}

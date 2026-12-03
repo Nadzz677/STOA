@@ -49,9 +49,7 @@ export function App() {
 
   const [quotesPhilosopher, setQuotesPhilosopher] = useState("all");
   const [quotesTag, setQuotesTag] = useState("");
-  const [quotesMode, setQuotesMode] = useState<"trending" | "saved" | "virtues" | "shuffle">(
-    "trending"
-  );
+  const [quotesSavedOnly, setQuotesSavedOnly] = useState(false);
   const [quotesQuery, setQuotesQuery] = useState("");
 
   const [figuresEra, setFiguresEra] = useState("ALL_ERAS");
@@ -63,6 +61,19 @@ export function App() {
 
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileData, setProfileData] = useState<PractitionerProfileDto>(() => buildSeedProfile());
+
+  const hasModalOpen = Boolean(
+    readerSession || figureDetail || wallpaperQuote || profileOpen
+  );
+
+  useEffect(() => {
+    if (!hasModalOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [hasModalOpen]);
 
   useEffect(() => {
     let active = true;
@@ -94,7 +105,7 @@ export function App() {
       .getQuotes({
         philosopher: quotesPhilosopher,
         tag: quotesTag,
-        mode: quotesMode,
+        mode: quotesSavedOnly ? "saved" : "trending",
         q: quotesQuery,
       })
       .then((res) => {
@@ -105,7 +116,7 @@ export function App() {
     return () => {
       active = false;
     };
-  }, [quotesPhilosopher, quotesTag, quotesMode, quotesQuery, authVersion]);
+  }, [quotesPhilosopher, quotesTag, quotesSavedOnly, quotesQuery, authVersion]);
 
   useEffect(() => {
     let active = true;
@@ -286,7 +297,7 @@ export function App() {
       );
       return {
         ...prev,
-        quotes: quotesMode === "saved" ? updated.filter((q) => q.isBookmarked) : updated,
+        quotes: quotesSavedOnly ? updated.filter((q) => q.isBookmarked) : updated,
       };
     });
 
@@ -304,7 +315,7 @@ export function App() {
 
   const handleNavigateQuotesFromFigure = (philosopherSlug: string) => {
     setQuotesPhilosopher(philosopherSlug);
-    setQuotesMode("trending");
+    setQuotesSavedOnly(false);
     setActiveTab("quotes");
   };
 
@@ -342,11 +353,11 @@ export function App() {
             data={quotesData}
             selectedPhilosopher={quotesPhilosopher}
             selectedTag={quotesTag}
-            mode={quotesMode}
+            savedOnly={quotesSavedOnly}
             searchQuery={quotesQuery}
             onSelectPhilosopher={setQuotesPhilosopher}
             onSelectTag={setQuotesTag}
-            onSelectMode={setQuotesMode}
+            onToggleSavedOnly={() => setQuotesSavedOnly((v) => !v)}
             onChangeSearch={setQuotesQuery}
             onToggleBookmark={handleToggleBookmark}
             onOpenWallpaper={setWallpaperQuote}

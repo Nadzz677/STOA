@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO quotes (\n            philosopher_id, work_id, citation, source_subtitle,\n            body, virtue, virtue_greek, is_editors_axiom\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "866c57f18f897c30c4a6e6b3b4754b45b77a28bd587f1771ec1ba7039fc13585"
+}

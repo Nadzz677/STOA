@@ -39,9 +39,6 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
           <span className="text-[10px] font-bold tracking-[0.14em] text-bronze uppercase">
             DIRECTORY OF SAGES
           </span>
-          <span className="rounded-full bg-terracotta-wash px-2.5 py-0.5 text-[11px] font-semibold text-bronze">
-            {data.eraCounts.totalEras} Key Eras
-          </span>
         </div>
         <h1 className="mt-1 font-serif text-[32px] leading-tight font-medium text-ink">
           Stoic Philosophers

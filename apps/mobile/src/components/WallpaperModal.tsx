@@ -198,7 +198,7 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       role="dialog"
       aria-modal="true"
     >
-      <div className="max-h-[92vh] w-full max-w-sm overflow-y-auto rounded-3xl border border-stone-border bg-parchment p-5 shadow-2xl">
+      <div className="max-h-[92vh] w-full max-w-sm overflow-y-auto overscroll-contain rounded-3xl border border-stone-border bg-parchment p-5 shadow-2xl">
         <div className="mb-3 flex items-center justify-between">
           <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-[0.12em] text-bronze uppercase">
             <Sparkles className="h-3.5 w-3.5" />
