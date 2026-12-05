@@ -1,5 +1,5 @@
-import React from "react";
-import { ArrowRight, BookOpen, Bookmark, Heart, Quote, ScrollText, X } from "lucide-react";
+import React, { useEffect } from "react";
+import { ArrowRight, BookOpen, Bookmark, Quote, ScrollText, X } from "lucide-react";
 import type { PassageDetailDto, PhilosopherDetailResponseDto } from "../types/api";
 import { ClassicalBustAvatar } from "./ClassicalArtwork";
 
@@ -20,12 +20,24 @@ export const PhilosopherProfileSheet: React.FC<PhilosopherProfileSheetProps> = (
   onNavigateQuotes,
   onToggleBookmark,
 }) => {
+  useEffect(() => {
+    if (!detail) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [detail, onClose]);
+
   if (!detail) return null;
 
   const { philosopher, works, passages, quotes } = detail;
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
@@ -215,15 +227,13 @@ export const PhilosopherProfileSheet: React.FC<PhilosopherProfileSheetProps> = (
                       <button
                         type="button"
                         onClick={() => onToggleBookmark(quote.id)}
+                        aria-label={quote.isBookmarked ? "Remove saved quote" : "Save quote"}
                         className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 font-semibold transition ${
                           quote.isBookmarked
                             ? "bg-terracotta-wash text-bronze"
                             : "hover:bg-stone-recessed"
                         }`}
                       >
-                        <Heart
-                          className={`h-3.5 w-3.5 ${quote.isBookmarked ? "fill-current" : ""}`}
-                        />
                         <Bookmark
                           className={`h-3.5 w-3.5 ${quote.isBookmarked ? "fill-current" : ""}`}
                         />

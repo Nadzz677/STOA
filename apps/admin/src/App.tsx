@@ -1,18 +1,23 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   BookOpen,
   CalendarDays,
   Compass,
   Landmark,
   Layers,
+  Lock,
+  LogOut,
   Plus,
   Quote,
+  RefreshCw,
   Search,
   Tags,
   Users,
+  X,
 } from "lucide-react";
-import { adminApi } from "./lib/api";
+import { AdminAuthError, adminApi, getAdminToken } from "./lib/api";
 import type {
+  AdminAuthUser,
   AdminDashboardResponseDto,
   AdminSection,
   CreateTagRequest,
@@ -21,6 +26,7 @@ import type {
   UpsertPassageRequest,
   UpsertPhilosopherRequest,
   UpsertQuoteRequest,
+  UpsertWorkRequest,
 } from "./types/admin";
 import { CurationWorkspace } from "./components/CurationWorkspace";
 import { CatalogWorkspaces } from "./components/CatalogWorkspaces";
@@ -35,33 +41,70 @@ const SECTION_TITLES: Record<AdminSection, string> = {
   tags: "Virtue & Theme Tags",
 };
 
+type HealthStatus = "connecting" | "connected" | "offline";
+
 export function App() {
+  const [authUser, setAuthUser] = useState<AdminAuthUser | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [loginIdentifier, setLoginIdentifier] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
+  const [loginBusy, setLoginBusy] = useState(false);
+
   const [section, setSection] = useState<AdminSection>("curations");
   const [data, setData] = useState<AdminDashboardResponseDto | null>(null);
-  const [dbConnected, setDbConnected] = useState(false);
+  const [healthStatus, setHealthStatus] = useState<HealthStatus>("connecting");
+  const [apiVersion, setApiVersion] = useState("0.1.0");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedCurationId, setSelectedCurationId] = useState<number | "new" | null>(null);
   const [createNonce, setCreateNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = (msg: string) => {
+  const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToast(msg);
-    window.setTimeout(() => setToast(null), 2800);
-  };
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadAll = useCallback(async () => {
+    setHealthStatus("connecting");
     try {
       const [health, overview] = await Promise.all([
         adminApi.checkHealth(),
         adminApi.getOverview(),
       ]);
-      setDbConnected(health.dbConnected);
+      setHealthStatus(health.dbConnected ? "connected" : "offline");
+      if (health.version) setApiVersion(health.version);
       setData(overview);
       setErrorBanner(null);
-      setSelectedCurationId((prev) => prev ?? overview.curations[0]?.id ?? null);
+      setSelectedCurationId((prev) => {
+        if (prev === "new") return "new";
+        if (prev !== null && overview.curations.some((c) => c.id === prev)) return prev;
+        return overview.curations[0]?.id ?? null;
+      });
     } catch (err) {
-      setDbConnected(false);
+      if (err instanceof AdminAuthError) {
+        setAuthUser(null);
+        setData(null);
+        setLoginError(err.message);
+        return;
+      }
+      setHealthStatus("offline");
       setErrorBanner(
         err instanceof Error ? err.message : "Could not connect to STOA Rust API"
       );
@@ -69,8 +112,77 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    loadAll();
+    let active = true;
+    const init = async () => {
+      const token = getAdminToken();
+      if (!token) {
+        if (active) setAuthChecking(false);
+        return;
+      }
+      try {
+        const me = await adminApi.getMe();
+        if (!active) return;
+        setAuthUser(me);
+        await loadAll();
+      } catch (err) {
+        if (!active) return;
+        setAuthUser(null);
+        if (err instanceof Error) {
+          setLoginError(err.message);
+        }
+      } finally {
+        if (active) setAuthChecking(false);
+      }
+    };
+    init();
+    return () => {
+      active = false;
+    };
   }, [loadAll]);
+
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loginIdentifier.trim() || !loginPassword) {
+      setLoginError("Please enter your curator email/username and password.");
+      return;
+    }
+    setLoginBusy(true);
+    setLoginError(null);
+    try {
+      const user = await adminApi.login(loginIdentifier.trim(), loginPassword);
+      setAuthUser(user);
+      setLoginPassword("");
+      await loadAll();
+    } catch (err) {
+      setLoginError(err instanceof Error ? err.message : "Sign in failed");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const handleAdminLogout = async () => {
+    await adminApi.logout();
+    setAuthUser(null);
+    setData(null);
+    setErrorBanner(null);
+    setLoginError(null);
+  };
+
+  async function runMutation<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      setErrorBanner(null);
+      return await fn();
+    } catch (err) {
+      if (err instanceof AdminAuthError) {
+        setAuthUser(null);
+        setData(null);
+        setLoginError(err.message);
+      } else {
+        setErrorBanner(err instanceof Error ? err.message : "Operation failed");
+      }
+      throw err;
+    }
+  }
 
   const handleNewEntry = () => {
     if (section === "curations" || section === "overview") {
@@ -82,48 +194,67 @@ export function App() {
   };
 
   const handleSaveCuration = async (id: number | "new", payload: UpsertCurationRequest) => {
-    try {
-      const saved =
-        id === "new"
-          ? await adminApi.createCuration(payload)
-          : await adminApi.updateCuration(id, payload);
-      await loadAll();
-      setSelectedCurationId(saved.id);
-      showToast(`Saved Day ${saved.dayNumber} to MySQL`);
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to save curation");
-    }
+    const saved = await runMutation(() =>
+      id === "new"
+        ? adminApi.createCuration(payload)
+        : adminApi.updateCuration(id, payload)
+    );
+    await loadAll();
+    setSelectedCurationId(saved.id);
+    showToast(`Saved Day ${saved.dayNumber} to MySQL`);
   };
 
   const handleDeleteCuration = async (id: number) => {
-    await adminApi.deleteCuration(id);
+    await runMutation(() => adminApi.deleteCuration(id));
     setSelectedCurationId(null);
     await loadAll();
     showToast("Curation deleted from MySQL");
   };
 
-  const handleSaveQuote = async (id: number | "new", payload: UpsertQuoteRequest) => {
-    if (id === "new") await adminApi.createQuote(payload);
-    else await adminApi.updateQuote(id, payload);
+  const handleSaveWork = async (id: number | "new", payload: UpsertWorkRequest): Promise<number> => {
+    const saved = await runMutation(() =>
+      id === "new" ? adminApi.createWork(payload) : adminApi.updateWork(id, payload)
+    );
+    await loadAll();
+    showToast(`Work "${saved.title}" saved to MySQL`);
+    return saved.id;
+  };
+
+  const handleDeleteWork = async (id: number) => {
+    await runMutation(() => adminApi.deleteWork(id));
+    await loadAll();
+    showToast("Canonical work deleted");
+  };
+
+  const handleSaveQuote = async (id: number | "new", payload: UpsertQuoteRequest): Promise<number> => {
+    const saved = await runMutation(() =>
+      id === "new" ? adminApi.createQuote(payload) : adminApi.updateQuote(id, payload)
+    );
     await loadAll();
     showToast("Quote saved to MySQL");
+    return saved.id;
   };
 
   const handleDeleteQuote = async (id: number) => {
-    await adminApi.deleteQuote(id);
+    await runMutation(() => adminApi.deleteQuote(id));
     await loadAll();
     showToast("Quote deleted");
   };
 
-  const handleSavePassage = async (id: number | "new", payload: UpsertPassageRequest) => {
-    if (id === "new") await adminApi.createPassage(payload);
-    else await adminApi.updatePassage(id, payload);
+  const handleSavePassage = async (
+    id: number | "new",
+    payload: UpsertPassageRequest
+  ): Promise<number> => {
+    const saved = await runMutation(() =>
+      id === "new" ? adminApi.createPassage(payload) : adminApi.updatePassage(id, payload)
+    );
     await loadAll();
     showToast("Passage saved to MySQL");
+    return saved.id;
   };
 
   const handleDeletePassage = async (id: number) => {
-    await adminApi.deletePassage(id);
+    await runMutation(() => adminApi.deletePassage(id));
     await loadAll();
     showToast("Passage deleted");
   };
@@ -131,43 +262,138 @@ export function App() {
   const handleSavePhilosopher = async (
     id: number | "new",
     payload: UpsertPhilosopherRequest
-  ) => {
-    if (id === "new") await adminApi.createPhilosopher(payload);
-    else await adminApi.updatePhilosopher(id, payload);
+  ): Promise<number> => {
+    const saved = await runMutation(() =>
+      id === "new"
+        ? adminApi.createPhilosopher(payload)
+        : adminApi.updatePhilosopher(id, payload)
+    );
     await loadAll();
-    showToast("Philosopher saved to MySQL");
+    showToast(`Sage "${saved.name}" saved to MySQL`);
+    return saved.id;
   };
 
   const handleDeletePhilosopher = async (id: number) => {
-    await adminApi.deletePhilosopher(id);
+    await runMutation(() => adminApi.deletePhilosopher(id));
     await loadAll();
     showToast("Philosopher deleted");
   };
 
-  const handleSaveAnthology = async (id: number | "new", payload: UpsertAnthologyRequest) => {
-    if (id === "new") await adminApi.createAnthology(payload);
-    else await adminApi.updateAnthology(id, payload);
+  const handleSaveAnthology = async (
+    id: number | "new",
+    payload: UpsertAnthologyRequest
+  ): Promise<number> => {
+    const saved = await runMutation(() =>
+      id === "new"
+        ? adminApi.createAnthology(payload)
+        : adminApi.updateAnthology(id, payload)
+    );
     await loadAll();
-    showToast("Anthology saved to MySQL");
+    showToast(`Anthology "${saved.title}" saved to MySQL`);
+    return saved.id;
   };
 
   const handleDeleteAnthology = async (id: number) => {
-    await adminApi.deleteAnthology(id);
+    await runMutation(() => adminApi.deleteAnthology(id));
     await loadAll();
     showToast("Anthology deleted");
   };
 
   const handleCreateTag = async (payload: CreateTagRequest) => {
-    await adminApi.createTag(payload);
+    await runMutation(() => adminApi.createTag(payload));
     await loadAll();
     showToast("Tag created in MySQL");
   };
 
   const handleDeleteTag = async (id: number) => {
-    await adminApi.deleteTag(id);
+    await runMutation(() => adminApi.deleteTag(id));
     await loadAll();
     showToast("Tag removed");
   };
+
+  if (authChecking) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-parchment p-6 text-sm text-ink-muted">
+        Verifying curator session...
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-parchment p-6 text-ink">
+        <div className="w-full max-w-md rounded-3xl border border-stone-border bg-surface p-8 shadow-[0_12px_36px_rgba(35,31,27,0.06)]">
+          <div className="flex items-center gap-2.5 text-bronze">
+            <Landmark className="h-5 w-5" />
+            <span className="font-serif text-sm font-semibold tracking-[0.14em] text-ink uppercase">
+              STOA · CURATOR
+            </span>
+          </div>
+
+          <h1 className="mt-4 font-serif text-3xl font-medium text-ink">Curator Sign In</h1>
+          <p className="mt-1.5 text-xs leading-relaxed text-ink-secondary">
+            Administrator authentication is required to manage daily curations, canonical texts,
+            and classical Stoic records.
+          </p>
+
+          {loginError && (
+            <div className="mt-4 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-800">
+              {loginError}
+            </div>
+          )}
+
+          <form onSubmit={handleAdminLogin} className="mt-5 space-y-4">
+            <div>
+              <label
+                htmlFor="admin-login-id"
+                className="block text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase"
+              >
+                Curator Email or Username
+              </label>
+              <input
+                id="admin-login-id"
+                type="text"
+                required
+                autoComplete="username"
+                value={loginIdentifier}
+                onChange={(e) => setLoginIdentifier(e.target.value)}
+                placeholder="curator@stoa.app"
+                className="mt-1.5 w-full rounded-xl border border-stone-border bg-parchment px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-login-password"
+                className="block text-[11px] font-semibold tracking-[0.06em] text-ink-muted uppercase"
+              >
+                Password
+              </label>
+              <input
+                id="admin-login-password"
+                type="password"
+                required
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                placeholder="••••••••"
+                className="mt-1.5 w-full rounded-xl border border-stone-border bg-parchment px-3.5 py-2.5 text-sm text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="submit"
+              disabled={loginBusy}
+              className="flex w-full items-center justify-center gap-2 rounded-xl bg-bronze py-3 text-xs font-semibold tracking-[0.06em] text-surface uppercase transition hover:bg-bronze-hover disabled:opacity-60"
+            >
+              <Lock className="h-3.5 w-3.5" />
+              {loginBusy ? "Authenticating..." : "Sign In to STOA Curator"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
 
   const navItems: {
     key: AdminSection;
@@ -177,7 +403,12 @@ export function App() {
   }[] = [
     { key: "overview", label: "Overview & Schedule", icon: CalendarDays },
     { key: "curations", label: "Daily Axioms & Discourses", icon: Compass },
-    { key: "passages", label: "Canonical Works & Passages", icon: BookOpen },
+    {
+      key: "passages",
+      label: "Canonical Works & Passages",
+      icon: BookOpen,
+      badge: data?.metrics.totalWorks,
+    },
     {
       key: "quotes",
       label: "Quotes Compendium",
@@ -194,10 +425,17 @@ export function App() {
     { key: "tags", label: "Virtue & Theme Tags", icon: Tags },
   ];
 
+  const initials = authUser.displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("") || "SC";
+
   return (
     <div className="flex min-h-screen bg-parchment text-ink">
-      {/* Left Navigation Sidebar */}
-      <aside className="flex w-[240px] shrink-0 flex-col justify-between border-r border-stone-border bg-sidebar">
+      {/* Sticky Left Navigation Sidebar */}
+      <aside className="sticky top-0 flex h-screen w-[248px] shrink-0 flex-col justify-between overflow-y-auto border-r border-stone-border bg-sidebar">
         <div>
           <div className="flex items-center gap-2.5 border-b border-stone-border px-5 py-4.5">
             <Landmark className="h-4.5 w-4.5 text-bronze" />
@@ -236,14 +474,29 @@ export function App() {
         </div>
 
         <div className="border-t border-stone-border p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-stone-border bg-surface font-serif text-xs font-semibold text-bronze">
-              SC
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-stone-border bg-surface font-serif text-xs font-semibold text-bronze">
+                {initials}
+              </div>
+              <div className="min-w-0 leading-tight">
+                <div className="truncate text-xs font-semibold text-ink">
+                  {authUser.displayName}
+                </div>
+                <div className="truncate text-[11px] text-ink-muted">
+                  Stoa Archive · v{apiVersion}
+                </div>
+              </div>
             </div>
-            <div className="leading-tight">
-              <div className="text-xs font-semibold text-ink">Solo Curator</div>
-              <div className="text-[11px] text-ink-muted">Stoa Archive · v2.4</div>
-            </div>
+            <button
+              type="button"
+              onClick={handleAdminLogout}
+              title="Sign out"
+              aria-label="Sign out"
+              className="rounded-lg border border-stone-border bg-surface p-1.5 text-ink-muted transition hover:border-bronze hover:text-ink"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
           </div>
         </div>
       </aside>
@@ -261,27 +514,39 @@ export function App() {
               <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted" />
               <input
                 type="search"
+                aria-label="Search archive records"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search passages, quotes, or philosophers"
+                placeholder="Search passages, works, quotes, or sages"
                 className="w-72 rounded-xl border border-stone-border bg-parchment py-2 pr-3 pl-9 text-xs text-ink placeholder:text-ink-muted focus:border-bronze focus:outline-none"
               />
             </div>
 
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${
-                dbConnected
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                  : "border-amber-200 bg-amber-50 text-amber-800"
-              }`}
-            >
+            {healthStatus === "offline" ? (
+              <button
+                type="button"
+                onClick={loadAll}
+                className="inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Offline · Retry
+              </button>
+            ) : (
               <span
-                className={`h-2 w-2 rounded-full ${
-                  dbConnected ? "bg-emerald-600" : "bg-amber-500"
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold ${
+                  healthStatus === "connected"
+                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                    : "border-amber-200 bg-amber-50 text-amber-800"
                 }`}
-              />
-              {dbConnected ? "Connected · MySQL" : "Connecting..."}
-            </span>
+              >
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    healthStatus === "connected" ? "bg-emerald-600" : "bg-amber-500"
+                  }`}
+                />
+                {healthStatus === "connected" ? "Connected · MySQL" : "Connecting..."}
+              </span>
+            )}
 
             <button
               type="button"
@@ -296,8 +561,16 @@ export function App() {
 
         <main className="flex-1 space-y-5 p-7">
           {errorBanner && (
-            <div className="rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
-              {errorBanner}
+            <div className="flex items-center justify-between gap-3 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-xs font-medium text-red-800">
+              <span>{errorBanner}</span>
+              <button
+                type="button"
+                onClick={() => setErrorBanner(null)}
+                aria-label="Dismiss error"
+                className="rounded-md p-1 text-red-700 hover:bg-red-100"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
             </div>
           )}
           {toast && (
@@ -383,6 +656,8 @@ export function App() {
                 setSection(target);
                 if (curationId !== undefined) setSelectedCurationId(curationId);
               }}
+              onSaveWork={handleSaveWork}
+              onDeleteWork={handleDeleteWork}
               onSaveQuote={handleSaveQuote}
               onDeleteQuote={handleDeleteQuote}
               onSavePassage={handleSavePassage}

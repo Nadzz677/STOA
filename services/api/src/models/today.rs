@@ -48,7 +48,6 @@ pub struct TodayResponseDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveExaminationRequest {
-    pub user_id: Option<u64>,
     pub routine_type: Option<String>,
     pub controlled_reactions: bool,
     pub controlled_intentions: bool,

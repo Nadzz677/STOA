@@ -43,6 +43,7 @@ pub struct AnthologyCardDto {
     pub description: Option<String>,
     pub icon_key: String,
     pub curated_count: u16,
+    pub sort_order: u16,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,7 +75,6 @@ pub struct AnthologyReaderResponseDto {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateReadingProgressRequest {
-    pub user_id: Option<u64>,
     pub work_id: u64,
     pub current_passage_id: u64,
     pub progress_percent: u8,

@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE works\n        SET philosopher_id = ?,\n            slug = ?,\n            title = ?,\n            work_type_badge = ?,\n            synopsis = ?,\n            category = ?,\n            cover_theme = ?,\n            is_canonical = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 9
+    },
+    "nullable": []
+  },
+  "hash": "6544cae3553a42beadda0ec44caaf845373668fea9d07c26f4453cd57da452c9"
+}

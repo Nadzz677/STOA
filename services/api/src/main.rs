@@ -8,10 +8,13 @@ mod state;
 use std::net::SocketAddr;
 
 use axum::{
+    extract::{DefaultBodyLimit, Request},
     http::{
         header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE},
-        HeaderValue, Method,
+        HeaderName, HeaderValue, Method,
     },
+    middleware::{self, Next},
+    response::Response,
     routing::{delete, get, post, put},
     Router,
 };
@@ -20,6 +23,24 @@ use tower_http::{cors::CorsLayer, trace::TraceLayer};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 use crate::{config::Config, state::AppState};
+
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    let headers = res.headers_mut();
+    headers.insert(
+        HeaderName::from_static("x-content-type-options"),
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        HeaderName::from_static("x-frame-options"),
+        HeaderValue::from_static("DENY"),
+    );
+    headers.insert(
+        HeaderName::from_static("referrer-policy"),
+        HeaderValue::from_static("no-referrer"),
+    );
+    res
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -38,23 +59,27 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!("Connecting to MySQL database...");
     let pool = MySqlPoolOptions::new()
         .max_connections(10)
+        .after_connect(|conn, _meta| {
+            Box::pin(async move {
+                sqlx::query("SET time_zone = '+00:00'").execute(conn).await?;
+                Ok(())
+            })
+        })
         .connect(&config.database_url)
         .await?;
 
     tracing::info!("Running database migrations...");
     sqlx::migrate!("./migrations").run(&pool).await?;
 
-    let state = AppState { db: pool };
+    auth::bootstrap_admin_user(&pool, &config).await?;
 
-    let allowed_origins = [
-        HeaderValue::from_static("http://localhost:5173"),
-        HeaderValue::from_static("http://127.0.0.1:5173"),
-        HeaderValue::from_static("http://localhost:5174"),
-        HeaderValue::from_static("http://127.0.0.1:5174"),
-        HeaderValue::from_static("tauri://localhost"),
-        HeaderValue::from_static("http://tauri.localhost"),
-        HeaderValue::from_static("https://tauri.localhost"),
-    ];
+    let state = AppState::new(pool);
+
+    let allowed_origins: Vec<HeaderValue> = config
+        .cors_allowed_origins
+        .iter()
+        .filter_map(|origin| HeaderValue::from_str(origin).ok())
+        .collect();
 
     let cors = CorsLayer::new()
         .allow_origin(allowed_origins)
@@ -62,11 +87,50 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Method::GET,
             Method::POST,
             Method::PUT,
-            Method::PATCH,
             Method::DELETE,
             Method::OPTIONS,
         ])
         .allow_headers([CONTENT_TYPE, AUTHORIZATION, ACCEPT]);
+
+    let admin_routes = Router::new()
+        .route("/me", get(routes::auth::get_admin_me))
+        .route("/overview", get(routes::admin::get_admin_overview))
+        .route("/curations", post(routes::admin::create_curation))
+        .route(
+            "/curations/:id",
+            put(routes::admin::update_curation).delete(routes::admin::delete_curation),
+        )
+        .route("/works", post(routes::admin::create_work))
+        .route(
+            "/works/:id",
+            put(routes::admin::update_work).delete(routes::admin::delete_work),
+        )
+        .route("/quotes", post(routes::admin::create_quote))
+        .route(
+            "/quotes/:id",
+            put(routes::admin::update_quote).delete(routes::admin::delete_quote),
+        )
+        .route("/passages", post(routes::admin::create_passage))
+        .route(
+            "/passages/:id",
+            put(routes::admin::update_passage).delete(routes::admin::delete_passage),
+        )
+        .route("/philosophers", post(routes::admin::create_philosopher))
+        .route(
+            "/philosophers/:id",
+            put(routes::admin::update_philosopher).delete(routes::admin::delete_philosopher),
+        )
+        .route("/anthologies", post(routes::admin::create_anthology))
+        .route(
+            "/anthologies/:id",
+            put(routes::admin::update_anthology).delete(routes::admin::delete_anthology),
+        )
+        .route("/tags", post(routes::admin::create_tag))
+        .route("/tags/:id", delete(routes::admin::delete_tag))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_admin_middleware,
+        ));
 
     let app = Router::new()
         .route("/health", get(routes::health::health_check))
@@ -104,34 +168,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/figures", get(routes::figures::get_figures))
         .route("/api/figures/:slug", get(routes::figures::get_figure_detail))
-        .route("/api/admin/overview", get(routes::admin::get_admin_overview))
-        .route("/api/admin/curations", post(routes::admin::create_curation))
-        .route(
-            "/api/admin/curations/:id",
-            put(routes::admin::update_curation).delete(routes::admin::delete_curation),
-        )
-        .route("/api/admin/quotes", post(routes::admin::create_quote))
-        .route(
-            "/api/admin/quotes/:id",
-            put(routes::admin::update_quote).delete(routes::admin::delete_quote),
-        )
-        .route("/api/admin/passages", post(routes::admin::create_passage))
-        .route(
-            "/api/admin/passages/:id",
-            put(routes::admin::update_passage).delete(routes::admin::delete_passage),
-        )
-        .route("/api/admin/philosophers", post(routes::admin::create_philosopher))
-        .route(
-            "/api/admin/philosophers/:id",
-            put(routes::admin::update_philosopher).delete(routes::admin::delete_philosopher),
-        )
-        .route("/api/admin/anthologies", post(routes::admin::create_anthology))
-        .route(
-            "/api/admin/anthologies/:id",
-            put(routes::admin::update_anthology).delete(routes::admin::delete_anthology),
-        )
-        .route("/api/admin/tags", post(routes::admin::create_tag))
-        .route("/api/admin/tags/:id", delete(routes::admin::delete_tag))
+        .nest("/api/admin", admin_routes)
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .layer(TraceLayer::new_for_http())
         .with_state(state);

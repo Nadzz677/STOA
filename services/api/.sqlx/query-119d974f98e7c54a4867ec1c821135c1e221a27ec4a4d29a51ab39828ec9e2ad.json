@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "DELETE FROM user_sessions WHERE expires_at <= UTC_TIMESTAMP()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "119d974f98e7c54a4867ec1c821135c1e221a27ec4a4d29a51ab39828ec9e2ad"
+}

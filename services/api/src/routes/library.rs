@@ -6,7 +6,7 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    auth::resolve_user_id,
+    auth::{escape_like, require_authenticated_user, resolve_optional_user_or_guest},
     error::AppError,
     models::{
         common::{fetch_user_header, PassageDetailDto},
@@ -20,7 +20,6 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 pub struct LibraryQuery {
-    pub user_id: Option<u64>,
     pub category: Option<String>,
     pub q: Option<String>,
 }
@@ -30,7 +29,7 @@ pub async fn get_library(
     headers: HeaderMap,
     Query(params): Query<LibraryQuery>,
 ) -> Result<Json<LibraryResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let user = fetch_user_header(&state.db, user_id).await?;
 
     let category_filter = params
@@ -45,7 +44,7 @@ pub async fn get_library(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"));
+        .map(|s| format!("%{}%", escape_like(s)));
 
     let progress_row = sqlx::query!(
         r#"
@@ -103,8 +102,8 @@ pub async fn get_library(
         FROM works w
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
         WHERE w.is_canonical = TRUE
-          AND (? IS NULL OR UPPER(w.category) = ?)
-          AND (? IS NULL OR w.title LIKE ? OR w.synopsis LIKE ? OR ph.name LIKE ?)
+          AND (? IS NULL OR w.category = ?)
+          AND (? IS NULL OR w.title LIKE ? ESCAPE '\\' OR w.synopsis LIKE ? ESCAPE '\\' OR ph.name LIKE ? ESCAPE '\\')
         ORDER BY w.id ASC
         "#,
         category_filter,
@@ -143,9 +142,10 @@ pub async fn get_library(
             subtitle_meta,
             description,
             icon_key,
-            curated_count
+            curated_count,
+            sort_order
         FROM anthologies
-        WHERE (? IS NULL OR title LIKE ? OR subtitle_meta LIKE ?)
+        WHERE (? IS NULL OR title LIKE ? ESCAPE '\\' OR subtitle_meta LIKE ? ESCAPE '\\')
         ORDER BY sort_order ASC, id ASC
         "#,
         search_like,
@@ -165,46 +165,9 @@ pub async fn get_library(
             description: a.description,
             icon_key: a.icon_key,
             curated_count: a.curated_count,
+            sort_order: a.sort_order,
         })
         .collect();
-
-    let fragment_row = sqlx::query!(
-        r#"
-        SELECT
-            pa.id,
-            pa.work_id,
-            w.title AS work_title,
-            ph.name AS philosopher_name,
-            pa.section_ref,
-            pa.title,
-            pa.excerpt,
-            pa.body_text,
-            pa.estimated_read_minutes,
-            pa.audio_duration_seconds,
-            pa.category
-        FROM passages pa
-        INNER JOIN works w ON w.id = pa.work_id
-        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
-        ORDER BY RAND()
-        LIMIT 1
-        "#
-    )
-    .fetch_optional(&state.db)
-    .await?;
-
-    let random_fragment = fragment_row.map(|pa| PassageDetailDto {
-        id: pa.id,
-        work_id: pa.work_id,
-        work_title: pa.work_title,
-        philosopher_name: pa.philosopher_name,
-        section_ref: pa.section_ref,
-        title: pa.title,
-        excerpt: pa.excerpt,
-        body_text: pa.body_text,
-        estimated_read_minutes: pa.estimated_read_minutes,
-        audio_duration_seconds: pa.audio_duration_seconds,
-        category: pa.category,
-    });
 
     Ok(Json(LibraryResponseDto {
         user,
@@ -220,22 +183,16 @@ pub async fn get_library(
         active_progress,
         canonical_works,
         anthologies,
-        random_fragment,
+        random_fragment: None,
     }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UserScopeQuery {
-    pub user_id: Option<u64>,
 }
 
 pub async fn get_work_reader(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(slug): Path<String>,
-    Query(params): Query<UserScopeQuery>,
 ) -> Result<Json<WorkReaderResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
 
     let work_row = sqlx::query!(
         r#"
@@ -289,7 +246,9 @@ pub async fn get_work_reader(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -315,6 +274,8 @@ pub async fn get_work_reader(
             estimated_read_minutes: pa.estimated_read_minutes,
             audio_duration_seconds: pa.audio_duration_seconds,
             category: pa.category,
+            sequence_order: pa.sequence_order,
+            is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
 
@@ -377,7 +338,8 @@ pub async fn get_anthology_reader(
             subtitle_meta,
             description,
             icon_key,
-            curated_count
+            curated_count,
+            sort_order
         FROM anthologies
         WHERE slug = ?
         LIMIT 1
@@ -396,6 +358,7 @@ pub async fn get_anthology_reader(
         description: anthology_row.description,
         icon_key: anthology_row.icon_key,
         curated_count: anthology_row.curated_count,
+        sort_order: anthology_row.sort_order,
     };
 
     let passage_rows = sqlx::query!(
@@ -411,7 +374,9 @@ pub async fn get_anthology_reader(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM anthology_passages ap
         INNER JOIN passages pa ON pa.id = ap.passage_id
         INNER JOIN works w ON w.id = pa.work_id
@@ -438,6 +403,8 @@ pub async fn get_anthology_reader(
             estimated_read_minutes: pa.estimated_read_minutes,
             audio_duration_seconds: pa.audio_duration_seconds,
             category: pa.category,
+            sequence_order: pa.sequence_order,
+            is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
 
@@ -458,12 +425,19 @@ pub async fn update_reading_progress(
         ));
     }
 
-    let user_id = resolve_user_id(&state.db, &headers, payload.user_id).await?;
+    let user_id = require_authenticated_user(&state.db, &headers).await?;
     let status = if payload.progress_percent >= 100 {
         "COMPLETED".to_string()
     } else {
         "IN_PROGRESS".to_string()
     };
+    let minutes_remaining = if payload.progress_percent >= 100 {
+        0
+    } else {
+        payload.minutes_remaining
+    };
+
+    let mut tx = state.db.begin().await?;
 
     let passage_check = sqlx::query!(
         r#"
@@ -475,7 +449,7 @@ pub async fn update_reading_progress(
         payload.current_passage_id,
         payload.work_id
     )
-    .fetch_optional(&state.db)
+    .fetch_optional(&mut *tx)
     .await?;
 
     if passage_check.is_none() {
@@ -506,14 +480,14 @@ pub async fn update_reading_progress(
         payload.work_id,
         payload.current_passage_id,
         payload.progress_percent,
-        payload.minutes_remaining,
+        minutes_remaining,
         status,
         payload.current_passage_id,
         payload.progress_percent,
-        payload.minutes_remaining,
+        minutes_remaining,
         status
     )
-    .execute(&state.db)
+    .execute(&mut *tx)
     .await?;
 
     let updated = sqlx::query!(
@@ -539,8 +513,10 @@ pub async fn update_reading_progress(
         user_id,
         payload.work_id
     )
-    .fetch_one(&state.db)
+    .fetch_one(&mut *tx)
     .await?;
+
+    tx.commit().await?;
 
     Ok(Json(ReadingProgressDto {
         work_id: updated.work_id,
@@ -572,7 +548,9 @@ pub async fn get_random_fragment(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -596,5 +574,7 @@ pub async fn get_random_fragment(
         estimated_read_minutes: fragment.estimated_read_minutes,
         audio_duration_seconds: fragment.audio_duration_seconds,
         category: fragment.category,
+        sequence_order: fragment.sequence_order,
+        is_daily_discourse: fragment.is_daily_discourse,
     }))
 }

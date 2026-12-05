@@ -1,18 +1,19 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use axum::{
     extract::{Path, State},
     Json,
 };
-use chrono::{Duration, Local, NaiveDate};
+use chrono::{Duration, NaiveDate, Utc};
+use sqlx::MySqlPool;
 
 use crate::{
-    error::AppError,
+    error::{map_db_error, AppError},
     models::{
         admin::{
             AdminDashboardResponseDto, AdminMetricsDto, AdminTagDto, CreateTagRequest,
             DailyCurationDto, DeleteResponseDto, UpsertAnthologyRequest, UpsertCurationRequest,
-            UpsertPassageRequest, UpsertPhilosopherRequest, UpsertQuoteRequest,
+            UpsertPassageRequest, UpsertPhilosopherRequest, UpsertQuoteRequest, UpsertWorkRequest,
         },
         common::{PassageDetailDto, QuoteDto, TagDto},
         figures::PhilosopherProfileDto,
@@ -44,6 +45,20 @@ fn validate_status(status: &str) -> Result<String, AppError> {
     Ok(upper)
 }
 
+fn validate_work_category(category: &str) -> Result<String, AppError> {
+    let upper = category.trim().to_uppercase();
+    if !matches!(
+        upper.as_str(),
+        "RESILIENCE" | "MEMENTO MORI" | "CONTROL" | "EQUANIMITY" | "DUTY" | "MINDFULNESS"
+    ) {
+        return Err(AppError::BadRequest(
+            "category must be RESILIENCE, MEMENTO MORI, CONTROL, EQUANIMITY, DUTY, or MINDFULNESS"
+                .to_string(),
+        ));
+    }
+    Ok(upper)
+}
+
 fn default_greek_for_virtue(virtue: &str) -> &'static str {
     match virtue {
         "WISDOM" => "Phronesis",
@@ -51,6 +66,39 @@ fn default_greek_for_virtue(virtue: &str) -> &'static str {
         "JUSTICE" => "Dikaiosyne",
         _ => "Sophrosyne",
     }
+}
+
+fn require_trimmed(value: &str, field: &str, max_chars: usize) -> Result<String, AppError> {
+    let trimmed = value.trim().to_string();
+    if trimmed.is_empty() {
+        return Err(AppError::BadRequest(format!("{field} is required")));
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be at most {max_chars} characters"
+        )));
+    }
+    Ok(trimmed)
+}
+
+fn optional_trimmed(
+    value: Option<&str>,
+    field: &str,
+    max_chars: usize,
+) -> Result<Option<String>, AppError> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > max_chars {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be at most {max_chars} characters"
+        )));
+    }
+    Ok(Some(trimmed))
 }
 
 fn slugify(input: &str) -> String {
@@ -68,28 +116,76 @@ fn slugify(input: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+fn require_slug(raw_slug: &str, fallback_title: &str, max_len: usize) -> Result<String, AppError> {
+    let candidate = if raw_slug.trim().is_empty() {
+        slugify(fallback_title)
+    } else {
+        slugify(raw_slug)
+    };
+    if candidate.is_empty() {
+        return Err(AppError::BadRequest(
+            "Slug must contain ASCII letters or digits".to_string(),
+        ));
+    }
+    Ok(candidate.chars().take(max_len).collect())
+}
+
+async fn verify_work_matches_philosopher(
+    db: &MySqlPool,
+    work_id: Option<u64>,
+    philosopher_id: u64,
+) -> Result<(), AppError> {
+    let Some(wid) = work_id else {
+        return Ok(());
+    };
+    let row = sqlx::query!(r#"SELECT philosopher_id FROM works WHERE id = ? LIMIT 1"#, wid)
+        .fetch_optional(db)
+        .await?
+        .ok_or_else(|| AppError::BadRequest(format!("Work {wid} does not exist")))?;
+
+    if row.philosopher_id != philosopher_id {
+        return Err(AppError::BadRequest(
+            "Selected work does not belong to the selected philosopher".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+async fn sync_archive_display_counts(db: &MySqlPool) -> Result<(), AppError> {
+    sqlx::query!(
+        r#"
+        UPDATE works w
+        SET w.total_passages = (
+            SELECT COUNT(*) FROM passages pa WHERE pa.work_id = w.id
+        )
+        "#
+    )
+    .execute(db)
+    .await?;
+
+    sqlx::query!(
+        r#"
+        UPDATE philosophers ph
+        SET
+            ph.books_display_count = (SELECT COUNT(*) FROM works w WHERE w.philosopher_id = ph.id),
+            ph.passages_display_count = (
+                SELECT COUNT(*) FROM passages pa
+                INNER JOIN works w ON w.id = pa.work_id
+                WHERE w.philosopher_id = ph.id
+            ),
+            ph.quotes_display_count = (SELECT COUNT(*) FROM quotes q WHERE q.philosopher_id = ph.id)
+        "#
+    )
+    .execute(db)
+    .await?;
+
+    Ok(())
+}
+
 pub async fn get_admin_overview(
     State(state): State<AppState>,
 ) -> Result<Json<AdminDashboardResponseDto>, AppError> {
-    let scheduled_count = sqlx::query!(
-        r#"
-        SELECT COUNT(*) AS "count!: i64"
-        FROM daily_curations
-        WHERE status IN ('PUBLISHED', 'SCHEDULED')
-          AND publish_date >= CURRENT_DATE()
-        "#
-    )
-    .fetch_one(&state.db)
-    .await?;
-
-    let max_date_row = sqlx::query!(r#"SELECT MAX(publish_date) AS max_date FROM daily_curations"#)
-        .fetch_one(&state.db)
-        .await?;
-
-    let next_empty = max_date_row
-        .max_date
-        .unwrap_or_else(|| Local::now().date_naive())
-        + Duration::days(1);
+    let today = Utc::now().date_naive();
 
     let curation_rows = sqlx::query!(
         r#"
@@ -116,25 +212,39 @@ pub async fn get_admin_overview(
     .fetch_all(&state.db)
     .await?;
 
+    let mut scheduled_days_ahead = 0u32;
+    let mut occupied_dates: HashSet<NaiveDate> = HashSet::new();
+
     let curations: Vec<DailyCurationDto> = curation_rows
         .into_iter()
-        .map(|row| DailyCurationDto {
-            id: row.id,
-            day_number: row.day_number,
-            publish_date: row.publish_date.format("%Y-%m-%d").to_string(),
-            virtue: row.virtue,
-            virtue_greek: row.virtue_greek,
-            philosopher_id: row.philosopher_id,
-            philosopher_name: row.philosopher_name,
-            work_id: row.work_id,
-            source_citation: row.source_citation,
-            axiom_text: row.axiom_text,
-            discourse_title: row.discourse_title,
-            discourse_body: row.discourse_body,
-            estimated_read_minutes: row.estimated_read_minutes,
-            status: row.status,
+        .map(|row| {
+            occupied_dates.insert(row.publish_date);
+            if (row.status == "PUBLISHED" || row.status == "SCHEDULED") && row.publish_date >= today {
+                scheduled_days_ahead += 1;
+            }
+            DailyCurationDto {
+                id: row.id,
+                day_number: row.day_number,
+                publish_date: row.publish_date.format("%Y-%m-%d").to_string(),
+                virtue: row.virtue,
+                virtue_greek: row.virtue_greek,
+                philosopher_id: row.philosopher_id,
+                philosopher_name: row.philosopher_name,
+                work_id: row.work_id,
+                source_citation: row.source_citation,
+                axiom_text: row.axiom_text,
+                discourse_title: row.discourse_title,
+                discourse_body: row.discourse_body,
+                estimated_read_minutes: row.estimated_read_minutes,
+                status: row.status,
+            }
         })
         .collect();
+
+    let mut next_empty = today;
+    while occupied_dates.contains(&next_empty) {
+        next_empty += Duration::days(1);
+    }
 
     let philosopher_rows = sqlx::query!(
         r#"
@@ -248,7 +358,9 @@ pub async fn get_admin_overview(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -272,6 +384,8 @@ pub async fn get_admin_overview(
             estimated_read_minutes: pa.estimated_read_minutes,
             audio_duration_seconds: pa.audio_duration_seconds,
             category: pa.category,
+            sequence_order: pa.sequence_order,
+            is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
 
@@ -301,6 +415,7 @@ pub async fn get_admin_overview(
         SELECT
             q.id,
             q.philosopher_id,
+            q.work_id,
             p.slug AS philosopher_slug,
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
@@ -327,6 +442,7 @@ pub async fn get_admin_overview(
             QuoteDto {
                 id: q.id,
                 philosopher_id: q.philosopher_id,
+                work_id: q.work_id,
                 philosopher_slug: q.philosopher_slug,
                 philosopher_name: q.philosopher_name,
                 philosopher_short_name: q.philosopher_short_name,
@@ -346,7 +462,7 @@ pub async fn get_admin_overview(
 
     let anthology_rows = sqlx::query!(
         r#"
-        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count
+        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count, sort_order
         FROM anthologies
         ORDER BY sort_order ASC, id ASC
         "#
@@ -364,6 +480,7 @@ pub async fn get_admin_overview(
             description: a.description,
             icon_key: a.icon_key,
             curated_count: a.curated_count,
+            sort_order: a.sort_order,
         })
         .collect();
 
@@ -396,8 +513,8 @@ pub async fn get_admin_overview(
         .collect();
 
     let metrics = AdminMetricsDto {
-        scheduled_days_ahead: scheduled_count.count.max(0) as u32,
-        next_empty_date: next_empty.format("%b %-d").to_string(),
+        scheduled_days_ahead,
+        next_empty_date: next_empty.format("%Y-%m-%d").to_string(),
         total_quotes: quotes.len() as u32,
         total_philosophers: philosophers.len() as u32,
         total_passages: passages.len() as u32,
@@ -418,10 +535,7 @@ pub async fn get_admin_overview(
     }))
 }
 
-async fn fetch_curation_by_id(
-    db: &sqlx::MySqlPool,
-    id: u64,
-) -> Result<DailyCurationDto, AppError> {
+async fn fetch_curation_by_id(db: &MySqlPool, id: u64) -> Result<DailyCurationDto, AppError> {
     let row = sqlx::query!(
         r#"
         SELECT
@@ -476,11 +590,17 @@ pub async fn create_curation(
         .map_err(|_| AppError::BadRequest("publishDate must be YYYY-MM-DD".to_string()))?;
     let virtue = validate_virtue(&payload.virtue)?;
     let status = validate_status(&payload.status)?;
+    let source_citation = require_trimmed(&payload.source_citation, "sourceCitation", 160)?;
+    let axiom_text = require_trimmed(&payload.axiom_text, "axiomText", 4000)?;
+    let discourse_title = require_trimmed(&payload.discourse_title, "discourseTitle", 200)?;
+    let discourse_body = require_trimmed(&payload.discourse_body, "discourseBody", 65000)?;
     let virtue_greek = if payload.virtue_greek.trim().is_empty() {
         default_greek_for_virtue(&virtue).to_string()
     } else {
-        payload.virtue_greek.trim().to_string()
+        require_trimmed(&payload.virtue_greek, "virtueGreek", 64)?
     };
+
+    verify_work_matches_philosopher(&state.db, payload.work_id, payload.philosopher_id).await?;
 
     let res = sqlx::query!(
         r#"
@@ -497,25 +617,16 @@ pub async fn create_curation(
         virtue_greek,
         payload.philosopher_id,
         payload.work_id,
-        payload.source_citation.trim(),
-        payload.axiom_text.trim(),
-        payload.discourse_title.trim(),
-        payload.discourse_body.trim(),
-        payload.estimated_read_minutes.max(1),
+        source_citation,
+        axiom_text,
+        discourse_title,
+        discourse_body,
+        payload.estimated_read_minutes.clamp(1, 240),
         status
     )
     .execute(&state.db)
     .await
-    .map_err(|err| {
-        if let sqlx::Error::Database(ref db_err) = err {
-            if db_err.code().as_deref() == Some("23000") {
-                return AppError::Conflict(
-                    "A curation for that publish date already exists".to_string(),
-                );
-            }
-        }
-        AppError::Database(err)
-    })?;
+    .map_err(|err| map_db_error(err, "A curation for that publish date already exists"))?;
 
     Ok(Json(
         fetch_curation_by_id(&state.db, res.last_insert_id()).await?,
@@ -531,13 +642,26 @@ pub async fn update_curation(
         .map_err(|_| AppError::BadRequest("publishDate must be YYYY-MM-DD".to_string()))?;
     let virtue = validate_virtue(&payload.virtue)?;
     let status = validate_status(&payload.status)?;
+    let source_citation = require_trimmed(&payload.source_citation, "sourceCitation", 160)?;
+    let axiom_text = require_trimmed(&payload.axiom_text, "axiomText", 4000)?;
+    let discourse_title = require_trimmed(&payload.discourse_title, "discourseTitle", 200)?;
+    let discourse_body = require_trimmed(&payload.discourse_body, "discourseBody", 65000)?;
     let virtue_greek = if payload.virtue_greek.trim().is_empty() {
         default_greek_for_virtue(&virtue).to_string()
     } else {
-        payload.virtue_greek.trim().to_string()
+        require_trimmed(&payload.virtue_greek, "virtueGreek", 64)?
     };
 
-    let res = sqlx::query!(
+    verify_work_matches_philosopher(&state.db, payload.work_id, payload.philosopher_id).await?;
+
+    let exists = sqlx::query!(r#"SELECT id FROM daily_curations WHERE id = ? LIMIT 1"#, id)
+        .fetch_optional(&state.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Curation {id} not found")));
+    }
+
+    sqlx::query!(
         r#"
         UPDATE daily_curations
         SET day_number = ?,
@@ -560,20 +684,17 @@ pub async fn update_curation(
         virtue_greek,
         payload.philosopher_id,
         payload.work_id,
-        payload.source_citation.trim(),
-        payload.axiom_text.trim(),
-        payload.discourse_title.trim(),
-        payload.discourse_body.trim(),
-        payload.estimated_read_minutes.max(1),
+        source_citation,
+        axiom_text,
+        discourse_title,
+        discourse_body,
+        payload.estimated_read_minutes.clamp(1, 240),
         status,
         id
     )
     .execute(&state.db)
-    .await?;
-
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("Curation {id} not found")));
-    }
+    .await
+    .map_err(|err| map_db_error(err, "A curation for that publish date already exists"))?;
 
     Ok(Json(fetch_curation_by_id(&state.db, id).await?))
 }
@@ -591,16 +712,170 @@ pub async fn delete_curation(
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
+async fn fetch_work_by_id(db: &MySqlPool, id: u64) -> Result<WorkCardDto, AppError> {
+    let w = sqlx::query!(
+        r#"
+        SELECT
+            w.id,
+            w.slug,
+            w.title,
+            w.philosopher_id,
+            ph.name AS philosopher_name,
+            w.work_type_badge,
+            w.synopsis,
+            w.category,
+            w.cover_theme,
+            w.total_passages,
+            w.is_canonical AS "is_canonical: bool"
+        FROM works w
+        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+        WHERE w.id = ?
+        LIMIT 1
+        "#,
+        id
+    )
+    .fetch_optional(db)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("Work {id} not found")))?;
+
+    Ok(WorkCardDto {
+        id: w.id,
+        slug: w.slug,
+        title: w.title,
+        philosopher_id: w.philosopher_id,
+        philosopher_name: w.philosopher_name,
+        work_type_badge: w.work_type_badge,
+        synopsis: w.synopsis,
+        category: w.category,
+        cover_theme: w.cover_theme,
+        total_passages: w.total_passages,
+        is_canonical: w.is_canonical,
+    })
+}
+
+pub async fn create_work(
+    State(state): State<AppState>,
+    Json(payload): Json<UpsertWorkRequest>,
+) -> Result<Json<WorkCardDto>, AppError> {
+    let title = require_trimmed(&payload.title, "title", 180)?;
+    let slug = require_slug(&payload.slug, &title, 100)?;
+    let work_type_badge = require_trimmed(&payload.work_type_badge, "workTypeBadge", 48)?;
+    let synopsis = require_trimmed(&payload.synopsis, "synopsis", 4000)?;
+    let category = validate_work_category(&payload.category)?;
+    let cover_theme = require_trimmed(&payload.cover_theme, "coverTheme", 48)?;
+
+    let res = sqlx::query!(
+        r#"
+        INSERT INTO works (
+            philosopher_id, slug, title, work_type_badge,
+            synopsis, category, cover_theme, total_passages, is_canonical
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+        "#,
+        payload.philosopher_id,
+        slug,
+        title,
+        work_type_badge,
+        synopsis,
+        category,
+        cover_theme,
+        payload.is_canonical
+    )
+    .execute(&state.db)
+    .await
+    .map_err(|err| map_db_error(err, "A work with that slug already exists"))?;
+
+    sync_archive_display_counts(&state.db).await?;
+    fetch_work_by_id(&state.db, res.last_insert_id())
+        .await
+        .map(Json)
+}
+
+pub async fn update_work(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+    Json(payload): Json<UpsertWorkRequest>,
+) -> Result<Json<WorkCardDto>, AppError> {
+    let title = require_trimmed(&payload.title, "title", 180)?;
+    let slug = require_slug(&payload.slug, &title, 100)?;
+    let work_type_badge = require_trimmed(&payload.work_type_badge, "workTypeBadge", 48)?;
+    let synopsis = require_trimmed(&payload.synopsis, "synopsis", 4000)?;
+    let category = validate_work_category(&payload.category)?;
+    let cover_theme = require_trimmed(&payload.cover_theme, "coverTheme", 48)?;
+
+    let exists = sqlx::query!(r#"SELECT id FROM works WHERE id = ? LIMIT 1"#, id)
+        .fetch_optional(&state.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Work {id} not found")));
+    }
+
+    sqlx::query!(
+        r#"
+        UPDATE works
+        SET philosopher_id = ?,
+            slug = ?,
+            title = ?,
+            work_type_badge = ?,
+            synopsis = ?,
+            category = ?,
+            cover_theme = ?,
+            is_canonical = ?
+        WHERE id = ?
+        "#,
+        payload.philosopher_id,
+        slug,
+        title,
+        work_type_badge,
+        synopsis,
+        category,
+        cover_theme,
+        payload.is_canonical,
+        id
+    )
+    .execute(&state.db)
+    .await
+    .map_err(|err| map_db_error(err, "A work with that slug already exists"))?;
+
+    sync_archive_display_counts(&state.db).await?;
+    fetch_work_by_id(&state.db, id).await.map(Json)
+}
+
+pub async fn delete_work(
+    State(state): State<AppState>,
+    Path(id): Path<u64>,
+) -> Result<Json<DeleteResponseDto>, AppError> {
+    let res = sqlx::query!(r#"DELETE FROM works WHERE id = ?"#, id)
+        .execute(&state.db)
+        .await?;
+    if res.rows_affected() == 0 {
+        return Err(AppError::NotFound(format!("Work {id} not found")));
+    }
+    sync_archive_display_counts(&state.db).await?;
+    Ok(Json(DeleteResponseDto { ok: true }))
+}
+
 pub async fn create_quote(
     State(state): State<AppState>,
     Json(payload): Json<UpsertQuoteRequest>,
 ) -> Result<Json<QuoteDto>, AppError> {
     let virtue = validate_virtue(&payload.virtue)?;
+    let citation = require_trimmed(&payload.citation, "citation", 120)?;
+    let source_subtitle =
+        optional_trimmed(payload.source_subtitle.as_deref(), "sourceSubtitle", 120)?;
+    let body = require_trimmed(&payload.body, "body", 4000)?;
     let virtue_greek = if payload.virtue_greek.trim().is_empty() {
         default_greek_for_virtue(&virtue).to_string()
     } else {
-        payload.virtue_greek.trim().to_string()
+        require_trimmed(&payload.virtue_greek, "virtueGreek", 64)?
     };
+    if payload.tag_ids.len() > 20 {
+        return Err(AppError::BadRequest(
+            "A quote may have at most 20 tags".to_string(),
+        ));
+    }
+
+    verify_work_matches_philosopher(&state.db, payload.work_id, payload.philosopher_id).await?;
 
     let mut tx = state.db.begin().await?;
     let res = sqlx::query!(
@@ -613,15 +888,16 @@ pub async fn create_quote(
         "#,
         payload.philosopher_id,
         payload.work_id,
-        payload.citation.trim(),
-        payload.source_subtitle,
-        payload.body.trim(),
+        citation,
+        source_subtitle,
+        body,
         virtue,
         virtue_greek,
         payload.is_editors_axiom
     )
     .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "Duplicate quote"))?;
 
     let quote_id = res.last_insert_id();
     for tag_id in payload.tag_ids {
@@ -631,10 +907,12 @@ pub async fn create_quote(
             tag_id
         )
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|err| map_db_error(err, "Invalid tag reference"))?;
     }
     tx.commit().await?;
 
+    sync_archive_display_counts(&state.db).await?;
     fetch_quote_by_id(&state.db, quote_id).await.map(Json)
 }
 
@@ -644,14 +922,32 @@ pub async fn update_quote(
     Json(payload): Json<UpsertQuoteRequest>,
 ) -> Result<Json<QuoteDto>, AppError> {
     let virtue = validate_virtue(&payload.virtue)?;
+    let citation = require_trimmed(&payload.citation, "citation", 120)?;
+    let source_subtitle =
+        optional_trimmed(payload.source_subtitle.as_deref(), "sourceSubtitle", 120)?;
+    let body = require_trimmed(&payload.body, "body", 4000)?;
     let virtue_greek = if payload.virtue_greek.trim().is_empty() {
         default_greek_for_virtue(&virtue).to_string()
     } else {
-        payload.virtue_greek.trim().to_string()
+        require_trimmed(&payload.virtue_greek, "virtueGreek", 64)?
     };
+    if payload.tag_ids.len() > 20 {
+        return Err(AppError::BadRequest(
+            "A quote may have at most 20 tags".to_string(),
+        ));
+    }
+
+    verify_work_matches_philosopher(&state.db, payload.work_id, payload.philosopher_id).await?;
 
     let mut tx = state.db.begin().await?;
-    let res = sqlx::query!(
+    let exists = sqlx::query!(r#"SELECT id FROM quotes WHERE id = ? FOR UPDATE"#, id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Quote {id} not found")));
+    }
+
+    sqlx::query!(
         r#"
         UPDATE quotes
         SET philosopher_id = ?,
@@ -666,20 +962,17 @@ pub async fn update_quote(
         "#,
         payload.philosopher_id,
         payload.work_id,
-        payload.citation.trim(),
-        payload.source_subtitle,
-        payload.body.trim(),
+        citation,
+        source_subtitle,
+        body,
         virtue,
         virtue_greek,
         payload.is_editors_axiom,
         id
     )
     .execute(&mut *tx)
-    .await?;
-
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("Quote {id} not found")));
-    }
+    .await
+    .map_err(|err| map_db_error(err, "Duplicate quote"))?;
 
     sqlx::query!(r#"DELETE FROM quote_tags WHERE quote_id = ?"#, id)
         .execute(&mut *tx)
@@ -692,19 +985,22 @@ pub async fn update_quote(
             tag_id
         )
         .execute(&mut *tx)
-        .await?;
+        .await
+        .map_err(|err| map_db_error(err, "Invalid tag reference"))?;
     }
     tx.commit().await?;
 
+    sync_archive_display_counts(&state.db).await?;
     fetch_quote_by_id(&state.db, id).await.map(Json)
 }
 
-async fn fetch_quote_by_id(db: &sqlx::MySqlPool, id: u64) -> Result<QuoteDto, AppError> {
+async fn fetch_quote_by_id(db: &MySqlPool, id: u64) -> Result<QuoteDto, AppError> {
     let q = sqlx::query!(
         r#"
         SELECT
             q.id,
             q.philosopher_id,
+            q.work_id,
             p.slug AS philosopher_slug,
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
@@ -751,6 +1047,7 @@ async fn fetch_quote_by_id(db: &sqlx::MySqlPool, id: u64) -> Result<QuoteDto, Ap
     Ok(QuoteDto {
         id: q.id,
         philosopher_id: q.philosopher_id,
+        work_id: q.work_id,
         philosopher_slug: q.philosopher_slug,
         philosopher_name: q.philosopher_name,
         philosopher_short_name: q.philosopher_short_name,
@@ -777,6 +1074,7 @@ pub async fn delete_quote(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Quote {id} not found")));
     }
+    sync_archive_display_counts(&state.db).await?;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -784,6 +1082,12 @@ pub async fn create_passage(
     State(state): State<AppState>,
     Json(payload): Json<UpsertPassageRequest>,
 ) -> Result<Json<PassageDetailDto>, AppError> {
+    let section_ref = require_trimmed(&payload.section_ref, "sectionRef", 120)?;
+    let title = require_trimmed(&payload.title, "title", 200)?;
+    let excerpt = require_trimmed(&payload.excerpt, "excerpt", 4000)?;
+    let body_text = require_trimmed(&payload.body_text, "bodyText", 65000)?;
+    let category = validate_work_category(&payload.category)?;
+
     let res = sqlx::query!(
         r#"
         INSERT INTO passages (
@@ -793,18 +1097,20 @@ pub async fn create_passage(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
         payload.work_id,
-        payload.section_ref.trim(),
-        payload.title.trim(),
-        payload.excerpt.trim(),
-        payload.body_text.trim(),
-        payload.estimated_read_minutes.max(1),
-        payload.category.trim().to_uppercase(),
-        payload.sequence_order,
+        section_ref,
+        title,
+        excerpt,
+        body_text,
+        payload.estimated_read_minutes.clamp(1, 240),
+        category,
+        payload.sequence_order.max(1),
         payload.is_daily_discourse
     )
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "Duplicate passage"))?;
 
+    sync_archive_display_counts(&state.db).await?;
     fetch_passage_by_id(&state.db, res.last_insert_id())
         .await
         .map(Json)
@@ -815,7 +1121,20 @@ pub async fn update_passage(
     Path(id): Path<u64>,
     Json(payload): Json<UpsertPassageRequest>,
 ) -> Result<Json<PassageDetailDto>, AppError> {
-    let res = sqlx::query!(
+    let section_ref = require_trimmed(&payload.section_ref, "sectionRef", 120)?;
+    let title = require_trimmed(&payload.title, "title", 200)?;
+    let excerpt = require_trimmed(&payload.excerpt, "excerpt", 4000)?;
+    let body_text = require_trimmed(&payload.body_text, "bodyText", 65000)?;
+    let category = validate_work_category(&payload.category)?;
+
+    let exists = sqlx::query!(r#"SELECT id FROM passages WHERE id = ? LIMIT 1"#, id)
+        .fetch_optional(&state.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Passage {id} not found")));
+    }
+
+    sqlx::query!(
         r#"
         UPDATE passages
         SET work_id = ?,
@@ -830,30 +1149,25 @@ pub async fn update_passage(
         WHERE id = ?
         "#,
         payload.work_id,
-        payload.section_ref.trim(),
-        payload.title.trim(),
-        payload.excerpt.trim(),
-        payload.body_text.trim(),
-        payload.estimated_read_minutes.max(1),
-        payload.category.trim().to_uppercase(),
-        payload.sequence_order,
+        section_ref,
+        title,
+        excerpt,
+        body_text,
+        payload.estimated_read_minutes.clamp(1, 240),
+        category,
+        payload.sequence_order.max(1),
         payload.is_daily_discourse,
         id
     )
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "Duplicate passage"))?;
 
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("Passage {id} not found")));
-    }
-
+    sync_archive_display_counts(&state.db).await?;
     fetch_passage_by_id(&state.db, id).await.map(Json)
 }
 
-async fn fetch_passage_by_id(
-    db: &sqlx::MySqlPool,
-    id: u64,
-) -> Result<PassageDetailDto, AppError> {
+async fn fetch_passage_by_id(db: &MySqlPool, id: u64) -> Result<PassageDetailDto, AppError> {
     let pa = sqlx::query!(
         r#"
         SELECT
@@ -867,7 +1181,9 @@ async fn fetch_passage_by_id(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -892,6 +1208,8 @@ async fn fetch_passage_by_id(
         estimated_read_minutes: pa.estimated_read_minutes,
         audio_duration_seconds: pa.audio_duration_seconds,
         category: pa.category,
+        sequence_order: pa.sequence_order,
+        is_daily_discourse: pa.is_daily_discourse,
     })
 }
 
@@ -905,6 +1223,7 @@ pub async fn delete_passage(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Passage {id} not found")));
     }
+    sync_archive_display_counts(&state.db).await?;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -919,15 +1238,35 @@ pub async fn create_philosopher(
         ));
     }
 
-    let slug = if payload.slug.trim().is_empty() {
-        slugify(&payload.name)
-    } else {
-        slugify(&payload.slug)
-    };
+    let name = require_trimmed(&payload.name, "name", 120)?;
+    let short_name = require_trimmed(&payload.short_name, "shortName", 64)?;
+    let role_epithet = require_trimmed(&payload.role_epithet, "roleEpithet", 100)?;
+    let era_label = require_trimmed(&payload.era_label, "eraLabel", 64)?;
+    let origin_city = optional_trimmed(payload.origin_city.as_deref(), "originCity", 100)?;
+    let lifespan = require_trimmed(&payload.lifespan, "lifespan", 64)?;
+    let bio = require_trimmed(&payload.bio, "bio", 8000)?;
+    let core_focus = require_trimmed(&payload.core_focus, "coreFocus", 4000)?;
+    let spotlight_quote =
+        optional_trimmed(payload.spotlight_quote.as_deref(), "spotlightQuote", 2000)?;
+    let spotlight_quote_ref = optional_trimmed(
+        payload.spotlight_quote_ref.as_deref(),
+        "spotlightQuoteRef",
+        100,
+    )?;
+    let masterpiece_label =
+        optional_trimmed(payload.masterpiece_label.as_deref(), "masterpieceLabel", 64)?;
+    let masterpiece_title = optional_trimmed(
+        payload.masterpiece_title.as_deref(),
+        "masterpieceTitle",
+        160,
+    )?;
+    let masterpiece_meta =
+        optional_trimmed(payload.masterpiece_meta.as_deref(), "masterpieceMeta", 64)?;
+    let slug = require_slug(&payload.slug, &name, 64)?;
 
     let mut tx = state.db.begin().await?;
     if payload.is_spotlight {
-        sqlx::query!(r#"UPDATE philosophers SET is_spotlight = FALSE"#)
+        sqlx::query!(r#"UPDATE philosophers SET is_spotlight = FALSE WHERE is_spotlight = TRUE"#)
             .execute(&mut *tx)
             .await?;
     }
@@ -943,25 +1282,26 @@ pub async fn create_philosopher(
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         "#,
         slug,
-        payload.name.trim(),
-        payload.short_name.trim(),
-        payload.role_epithet.trim(),
+        name,
+        short_name,
+        role_epithet,
         era,
-        payload.era_label.trim(),
-        payload.origin_city,
-        payload.lifespan.trim(),
+        era_label,
+        origin_city,
+        lifespan,
         payload.sort_year,
-        payload.bio.trim(),
-        payload.core_focus.trim(),
-        payload.spotlight_quote,
-        payload.spotlight_quote_ref,
-        payload.masterpiece_label,
-        payload.masterpiece_title,
-        payload.masterpiece_meta,
+        bio,
+        core_focus,
+        spotlight_quote,
+        spotlight_quote_ref,
+        masterpiece_label,
+        masterpiece_title,
+        masterpiece_meta,
         payload.is_spotlight
     )
     .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "A philosopher with that slug already exists"))?;
     tx.commit().await?;
 
     fetch_philosopher_by_id(&state.db, res.last_insert_id())
@@ -981,17 +1321,54 @@ pub async fn update_philosopher(
         ));
     }
 
+    let name = require_trimmed(&payload.name, "name", 120)?;
+    let short_name = require_trimmed(&payload.short_name, "shortName", 64)?;
+    let role_epithet = require_trimmed(&payload.role_epithet, "roleEpithet", 100)?;
+    let era_label = require_trimmed(&payload.era_label, "eraLabel", 64)?;
+    let origin_city = optional_trimmed(payload.origin_city.as_deref(), "originCity", 100)?;
+    let lifespan = require_trimmed(&payload.lifespan, "lifespan", 64)?;
+    let bio = require_trimmed(&payload.bio, "bio", 8000)?;
+    let core_focus = require_trimmed(&payload.core_focus, "coreFocus", 4000)?;
+    let spotlight_quote =
+        optional_trimmed(payload.spotlight_quote.as_deref(), "spotlightQuote", 2000)?;
+    let spotlight_quote_ref = optional_trimmed(
+        payload.spotlight_quote_ref.as_deref(),
+        "spotlightQuoteRef",
+        100,
+    )?;
+    let masterpiece_label =
+        optional_trimmed(payload.masterpiece_label.as_deref(), "masterpieceLabel", 64)?;
+    let masterpiece_title = optional_trimmed(
+        payload.masterpiece_title.as_deref(),
+        "masterpieceTitle",
+        160,
+    )?;
+    let masterpiece_meta =
+        optional_trimmed(payload.masterpiece_meta.as_deref(), "masterpieceMeta", 64)?;
+    let slug = require_slug(&payload.slug, &name, 64)?;
+
     let mut tx = state.db.begin().await?;
-    if payload.is_spotlight {
-        sqlx::query!(r#"UPDATE philosophers SET is_spotlight = FALSE"#)
-            .execute(&mut *tx)
-            .await?;
+    let exists = sqlx::query!(r#"SELECT id FROM philosophers WHERE id = ? FOR UPDATE"#, id)
+        .fetch_optional(&mut *tx)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Philosopher {id} not found")));
     }
 
-    let res = sqlx::query!(
+    if payload.is_spotlight {
+        sqlx::query!(
+            r#"UPDATE philosophers SET is_spotlight = FALSE WHERE is_spotlight = TRUE AND id <> ?"#,
+            id
+        )
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query!(
         r#"
         UPDATE philosophers
-        SET name = ?,
+        SET slug = ?,
+            name = ?,
             short_name = ?,
             role_epithet = ?,
             era = ?,
@@ -1009,37 +1386,35 @@ pub async fn update_philosopher(
             is_spotlight = ?
         WHERE id = ?
         "#,
-        payload.name.trim(),
-        payload.short_name.trim(),
-        payload.role_epithet.trim(),
+        slug,
+        name,
+        short_name,
+        role_epithet,
         era,
-        payload.era_label.trim(),
-        payload.origin_city,
-        payload.lifespan.trim(),
+        era_label,
+        origin_city,
+        lifespan,
         payload.sort_year,
-        payload.bio.trim(),
-        payload.core_focus.trim(),
-        payload.spotlight_quote,
-        payload.spotlight_quote_ref,
-        payload.masterpiece_label,
-        payload.masterpiece_title,
-        payload.masterpiece_meta,
+        bio,
+        core_focus,
+        spotlight_quote,
+        spotlight_quote_ref,
+        masterpiece_label,
+        masterpiece_title,
+        masterpiece_meta,
         payload.is_spotlight,
         id
     )
     .execute(&mut *tx)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "A philosopher with that slug already exists"))?;
 
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("Philosopher {id} not found")));
-    }
     tx.commit().await?;
-
     fetch_philosopher_by_id(&state.db, id).await.map(Json)
 }
 
 async fn fetch_philosopher_by_id(
-    db: &sqlx::MySqlPool,
+    db: &MySqlPool,
     id: u64,
 ) -> Result<PhilosopherProfileDto, AppError> {
     let p = sqlx::query!(
@@ -1104,11 +1479,11 @@ pub async fn create_anthology(
     State(state): State<AppState>,
     Json(payload): Json<UpsertAnthologyRequest>,
 ) -> Result<Json<AnthologyCardDto>, AppError> {
-    let slug = if payload.slug.trim().is_empty() {
-        slugify(&payload.title)
-    } else {
-        slugify(&payload.slug)
-    };
+    let title = require_trimmed(&payload.title, "title", 160)?;
+    let subtitle_meta = require_trimmed(&payload.subtitle_meta, "subtitleMeta", 180)?;
+    let description = optional_trimmed(payload.description.as_deref(), "description", 4000)?;
+    let icon_key = require_trimmed(&payload.icon_key, "iconKey", 48)?;
+    let slug = require_slug(&payload.slug, &title, 100)?;
 
     let res = sqlx::query!(
         r#"
@@ -1118,19 +1493,20 @@ pub async fn create_anthology(
         VALUES (?, ?, ?, ?, ?, ?, ?)
         "#,
         slug,
-        payload.title.trim(),
-        payload.subtitle_meta.trim(),
-        payload.description,
-        payload.icon_key.trim(),
-        payload.curated_count,
-        payload.sort_order
+        title,
+        subtitle_meta,
+        description,
+        icon_key,
+        payload.curated_count.max(1),
+        payload.sort_order.max(1)
     )
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|err| map_db_error(err, "An anthology with that slug already exists"))?;
 
     let row = sqlx::query!(
         r#"
-        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count
+        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count, sort_order
         FROM anthologies
         WHERE id = ?
         LIMIT 1
@@ -1148,6 +1524,7 @@ pub async fn create_anthology(
         description: row.description,
         icon_key: row.icon_key,
         curated_count: row.curated_count,
+        sort_order: row.sort_order,
     }))
 }
 
@@ -1156,10 +1533,24 @@ pub async fn update_anthology(
     Path(id): Path<u64>,
     Json(payload): Json<UpsertAnthologyRequest>,
 ) -> Result<Json<AnthologyCardDto>, AppError> {
-    let res = sqlx::query!(
+    let title = require_trimmed(&payload.title, "title", 160)?;
+    let subtitle_meta = require_trimmed(&payload.subtitle_meta, "subtitleMeta", 180)?;
+    let description = optional_trimmed(payload.description.as_deref(), "description", 4000)?;
+    let icon_key = require_trimmed(&payload.icon_key, "iconKey", 48)?;
+    let slug = require_slug(&payload.slug, &title, 100)?;
+
+    let exists = sqlx::query!(r#"SELECT id FROM anthologies WHERE id = ? LIMIT 1"#, id)
+        .fetch_optional(&state.db)
+        .await?;
+    if exists.is_none() {
+        return Err(AppError::NotFound(format!("Anthology {id} not found")));
+    }
+
+    sqlx::query!(
         r#"
         UPDATE anthologies
-        SET title = ?,
+        SET slug = ?,
+            title = ?,
             subtitle_meta = ?,
             description = ?,
             icon_key = ?,
@@ -1167,24 +1558,22 @@ pub async fn update_anthology(
             sort_order = ?
         WHERE id = ?
         "#,
-        payload.title.trim(),
-        payload.subtitle_meta.trim(),
-        payload.description,
-        payload.icon_key.trim(),
-        payload.curated_count,
-        payload.sort_order,
+        slug,
+        title,
+        subtitle_meta,
+        description,
+        icon_key,
+        payload.curated_count.max(1),
+        payload.sort_order.max(1),
         id
     )
     .execute(&state.db)
-    .await?;
-
-    if res.rows_affected() == 0 {
-        return Err(AppError::NotFound(format!("Anthology {id} not found")));
-    }
+    .await
+    .map_err(|err| map_db_error(err, "An anthology with that slug already exists"))?;
 
     let row = sqlx::query!(
         r#"
-        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count
+        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count, sort_order
         FROM anthologies
         WHERE id = ?
         LIMIT 1
@@ -1202,6 +1591,7 @@ pub async fn update_anthology(
         description: row.description,
         icon_key: row.icon_key,
         curated_count: row.curated_count,
+        sort_order: row.sort_order,
     }))
 }
 
@@ -1222,11 +1612,9 @@ pub async fn create_tag(
     State(state): State<AppState>,
     Json(payload): Json<CreateTagRequest>,
 ) -> Result<Json<AdminTagDto>, AppError> {
-    let name = payload.name.trim().trim_start_matches('#').to_string();
-    if name.is_empty() {
-        return Err(AppError::BadRequest("Tag name is required".to_string()));
-    }
-    let slug = slugify(&name);
+    let raw_name = payload.name.trim().trim_start_matches('#');
+    let name = require_trimmed(raw_name, "name", 64)?;
+    let slug = require_slug("", &name, 64)?;
     let category = payload.category.trim().to_uppercase();
     if !matches!(category.as_str(), "VIRTUE" | "THEME" | "DISCIPLINE") {
         return Err(AppError::BadRequest(
@@ -1242,14 +1630,7 @@ pub async fn create_tag(
     )
     .execute(&state.db)
     .await
-    .map_err(|err| {
-        if let sqlx::Error::Database(ref db_err) = err {
-            if db_err.code().as_deref() == Some("23000") {
-                return AppError::Conflict("Tag already exists".to_string());
-            }
-        }
-        AppError::Database(err)
-    })?;
+    .map_err(|err| map_db_error(err, "Tag already exists"))?;
 
     Ok(Json(AdminTagDto {
         id: res.last_insert_id(),

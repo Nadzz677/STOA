@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            INSERT INTO users (\n                username, email, password_hash, role, display_name,\n                stoic_state_badge, current_streak_days, longest_streak_days, last_active_date\n            )\n            VALUES (?, ?, ?, 'ADMIN', ?, 'Eudaimonia', 0, 0, ?)\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "d9005dbc603ec01572d0a99c01b209d7f53d454df1b6f2815c77b0eec269ba9e"
+}

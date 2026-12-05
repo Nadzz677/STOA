@@ -1,18 +1,15 @@
-use axum::{
-    extract::{Query, State},
-    http::HeaderMap,
-    Json,
-};
-use chrono::{Duration, Local, Utc};
-use serde::Deserialize;
+use std::time::Duration;
+
+use axum::{extract::State, http::HeaderMap, Json};
 use sqlx::MySqlPool;
 
 use crate::{
     auth::{
-        extract_bearer_token, generate_session_token, hash_password, hash_token, resolve_user_id,
-        stoic_rank_for_streak, verify_password,
+        extract_bearer_token, generate_session_token, hash_password_async, hash_token,
+        require_authenticated_user, resolve_optional_user_or_guest, session_expiry_utc,
+        stoic_rank_for_streak, verify_dummy_password_async, verify_password_async,
     },
-    error::AppError,
+    error::{map_db_error, AppError},
     models::auth::{
         AuthResponseDto, LoginRequest, LogoutResponseDto, PracticeStatsDto,
         PractitionerProfileDto, PractitionerUserDto, RankMilestoneDto, RankProgressDto,
@@ -20,11 +17,6 @@ use crate::{
     },
     state::AppState,
 };
-
-#[derive(Debug, Deserialize)]
-pub struct ProfileQuery {
-    pub user_id: Option<u64>,
-}
 
 fn build_rank_progress(streak: u32) -> RankProgressDto {
     let tiers: [(&str, u32); 4] = [
@@ -72,17 +64,28 @@ fn is_valid_hhmm(value: &str) -> bool {
     hour < 24 && minute < 60
 }
 
-pub async fn load_practitioner_profile(
+fn is_valid_email(value: &str) -> bool {
+    if value.len() < 5 || value.len() > 190 || value.contains(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && !domain.is_empty() && domain.contains('.') && !domain.contains('@')
+}
+
+pub async fn fetch_practitioner_user(
     db: &MySqlPool,
     user_id: u64,
     is_guest: bool,
-) -> Result<PractitionerProfileDto, AppError> {
+) -> Result<PractitionerUserDto, AppError> {
     let user_row = sqlx::query!(
         r#"
         SELECT
             id,
             username,
             email,
+            role,
             display_name,
             stoic_state_badge,
             current_streak_days,
@@ -100,6 +103,30 @@ pub async fn load_practitioner_profile(
     .fetch_optional(db)
     .await?
     .ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))?;
+
+    Ok(PractitionerUserDto {
+        id: user_row.id,
+        username: user_row.username,
+        email: if is_guest { None } else { user_row.email },
+        role: user_row.role,
+        display_name: user_row.display_name,
+        stoic_state_badge: user_row.stoic_state_badge,
+        current_streak_days: user_row.current_streak_days,
+        longest_streak_days: user_row.longest_streak_days,
+        avatar_url: user_row.avatar_url,
+        morning_reminder_time: user_row.morning_reminder_time,
+        evening_reminder_time: user_row.evening_reminder_time,
+        preferred_virtue: user_row.preferred_virtue,
+        is_guest,
+    })
+}
+
+pub async fn load_practitioner_profile(
+    db: &MySqlPool,
+    user_id: u64,
+    is_guest: bool,
+) -> Result<PractitionerProfileDto, AppError> {
+    let user = fetch_practitioner_user(db, user_id, is_guest).await?;
 
     let journal_count = sqlx::query!(
         r#"SELECT COUNT(*) AS "count!: i64" FROM journal_entries WHERE user_id = ?"#,
@@ -159,23 +186,10 @@ pub async fn load_practitioner_profile(
         .map(|row| row.entry_date.format("%Y-%m-%d").to_string())
         .collect();
 
-    let rank_progress = build_rank_progress(user_row.current_streak_days);
+    let rank_progress = build_rank_progress(user.current_streak_days);
 
     Ok(PractitionerProfileDto {
-        user: PractitionerUserDto {
-            id: user_row.id,
-            username: user_row.username,
-            email: user_row.email,
-            display_name: user_row.display_name,
-            stoic_state_badge: user_row.stoic_state_badge,
-            current_streak_days: user_row.current_streak_days,
-            longest_streak_days: user_row.longest_streak_days,
-            avatar_url: user_row.avatar_url,
-            morning_reminder_time: user_row.morning_reminder_time,
-            evening_reminder_time: user_row.evening_reminder_time,
-            preferred_virtue: user_row.preferred_virtue,
-            is_guest,
-        },
+        user,
         stats: PracticeStatsDto {
             total_journal_entries: journal_count.count.max(0) as u32,
             saved_quotes_count: saved_quotes_count.count.max(0) as u32,
@@ -195,44 +209,39 @@ pub async fn register(
     let email = payload.email.trim().to_lowercase();
     let display_name = payload.display_name.trim().to_string();
 
-    if username.len() < 3 || username.len() > 48 || !username.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if username.len() < 3
+        || username.len() > 48
+        || !username
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
         return Err(AppError::BadRequest(
             "Username must be 3-48 characters using letters, numbers, or underscores".to_string(),
         ));
     }
-    if !email.contains('@') || email.len() < 5 {
-        return Err(AppError::BadRequest("Please provide a valid email address".to_string()));
-    }
-    if display_name.is_empty() {
-        return Err(AppError::BadRequest("Display name cannot be empty".to_string()));
-    }
-    if payload.password.len() < 6 {
+    if !is_valid_email(&email) {
         return Err(AppError::BadRequest(
-            "Password must be at least 6 characters".to_string(),
+            "Please provide a valid email address (5-190 characters)".to_string(),
+        ));
+    }
+    if display_name.is_empty() || display_name.len() > 120 {
+        return Err(AppError::BadRequest(
+            "Display name must be between 1 and 120 characters".to_string(),
+        ));
+    }
+    if payload.password.len() < 8 || payload.password.len() > 128 {
+        return Err(AppError::BadRequest(
+            "Password must be between 8 and 128 characters".to_string(),
         ));
     }
 
-    let existing = sqlx::query!(
-        r#"
-        SELECT id
-        FROM users
-        WHERE LOWER(username) = ? OR LOWER(email) = ?
-        LIMIT 1
-        "#,
-        username,
-        email
-    )
-    .fetch_optional(&state.db)
-    .await?;
+    state.check_auth_rate_limit(
+        &format!("register:{email}"),
+        8,
+        Duration::from_secs(60),
+    )?;
 
-    if existing.is_some() {
-        return Err(AppError::Conflict(
-            "An account with that username or email already exists".to_string(),
-        ));
-    }
-
-    let password_hash = hash_password(&payload.password)?;
-    let today = Local::now().date_naive();
+    let password_hash = hash_password_async(payload.password).await?;
 
     let insert_res = sqlx::query!(
         r#"
@@ -240,32 +249,38 @@ pub async fn register(
             username,
             email,
             password_hash,
+            role,
             display_name,
             stoic_state_badge,
             current_streak_days,
             longest_streak_days,
             last_active_date
         )
-        VALUES (?, ?, ?, ?, 'Prokopton', 1, 1, ?)
+        VALUES (?, ?, ?, 'USER', ?, 'Prokopton', 0, 0, NULL)
         "#,
         username,
         email,
         password_hash,
-        display_name,
-        today
+        display_name
     )
     .execute(&state.db)
-    .await?;
+    .await
+    .map_err(|err| {
+        map_db_error(
+            err,
+            "An account with that username or email already exists",
+        )
+    })?;
 
     let user_id = insert_res.last_insert_id();
     let (raw_token, token_hash) = generate_session_token();
-    let expires_at = (Utc::now() + Duration::days(30)).naive_utc();
+    let expires_at = session_expiry_utc();
     let device_label = payload
         .device_label
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .map(|s| s.chars().take(120).collect::<String>());
 
     sqlx::query!(
         r#"
@@ -293,42 +308,56 @@ pub async fn login(
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<AuthResponseDto>, AppError> {
     let identifier = payload.identifier.trim().to_lowercase();
-    if identifier.is_empty() || payload.password.is_empty() {
+    if identifier.is_empty() || identifier.len() > 190 || payload.password.is_empty() {
         return Err(AppError::BadRequest(
             "Identifier and password are required".to_string(),
         ));
     }
+    if payload.password.len() > 128 {
+        return Err(AppError::Unauthorized("Invalid credentials".to_string()));
+    }
+
+    state.check_auth_rate_limit(
+        &format!("login:{identifier}"),
+        12,
+        Duration::from_secs(60),
+    )?;
 
     let user_row = sqlx::query!(
         r#"
         SELECT id, password_hash
         FROM users
-        WHERE LOWER(username) = ? OR LOWER(email) = ?
+        WHERE username = ? OR email = ?
         LIMIT 1
         "#,
         identifier,
         identifier
     )
     .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::Unauthorized("Invalid credentials".to_string()))?;
+    .await?;
 
-    let Some(stored_hash) = user_row.password_hash else {
+    let Some(user_row) = user_row else {
+        verify_dummy_password_async(payload.password).await;
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     };
 
-    if !verify_password(&payload.password, &stored_hash) {
+    let Some(stored_hash) = user_row.password_hash else {
+        verify_dummy_password_async(payload.password).await;
+        return Err(AppError::Unauthorized("Invalid credentials".to_string()));
+    };
+
+    if !verify_password_async(payload.password, stored_hash).await {
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     }
 
     let (raw_token, token_hash) = generate_session_token();
-    let expires_at = (Utc::now() + Duration::days(30)).naive_utc();
+    let expires_at = session_expiry_utc();
     let device_label = payload
         .device_label
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string);
+        .map(|s| s.chars().take(120).collect::<String>());
 
     sqlx::query!(
         r#"
@@ -371,10 +400,8 @@ pub async fn logout(
 pub async fn get_profile(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(params): Query<ProfileQuery>,
 ) -> Result<Json<PractitionerProfileDto>, AppError> {
-    let is_guest = extract_bearer_token(&headers).is_none();
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, is_guest) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let profile = load_practitioner_profile(&state.db, user_id, is_guest).await?;
     Ok(Json(profile))
 }
@@ -384,8 +411,7 @@ pub async fn update_profile(
     headers: HeaderMap,
     Json(payload): Json<UpdateProfileRequest>,
 ) -> Result<Json<PractitionerProfileDto>, AppError> {
-    let is_guest = extract_bearer_token(&headers).is_none();
-    let user_id = resolve_user_id(&state.db, &headers, None).await?;
+    let user_id = require_authenticated_user(&state.db, &headers).await?;
 
     let current = sqlx::query!(
         r#"
@@ -477,8 +503,22 @@ pub async fn update_profile(
     .execute(&state.db)
     .await?;
 
-    let profile = load_practitioner_profile(&state.db, user_id, is_guest).await?;
+    let profile = load_practitioner_profile(&state.db, user_id, false).await?;
     Ok(Json(profile))
+}
+
+pub async fn get_admin_me(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Result<Json<PractitionerUserDto>, AppError> {
+    let user_id = require_authenticated_user(&state.db, &headers).await?;
+    let user = fetch_practitioner_user(&state.db, user_id, false).await?;
+    if !user.role.eq_ignore_ascii_case("ADMIN") {
+        return Err(AppError::Forbidden(
+            "Administrator privileges required".to_string(),
+        ));
+    }
+    Ok(Json(user))
 }
 
 #[cfg(test)]
@@ -495,6 +535,14 @@ mod tests {
         assert!(!is_valid_hhmm("7:00"));
         assert!(!is_valid_hhmm("ab:cd"));
         assert!(!is_valid_hhmm("07-00"));
+    }
+
+    #[test]
+    fn validates_email_format() {
+        assert!(is_valid_email("marcus@stoa.app"));
+        assert!(!is_valid_email("bad-email"));
+        assert!(!is_valid_email("a@b"));
+        assert!(!is_valid_email("mar cus@stoa.app"));
     }
 
     #[test]

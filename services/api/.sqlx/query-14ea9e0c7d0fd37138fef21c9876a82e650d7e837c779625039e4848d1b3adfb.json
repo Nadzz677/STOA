@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE works w\n        SET w.total_passages = (\n            SELECT COUNT(*) FROM passages pa WHERE pa.work_id = w.id\n        )\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "14ea9e0c7d0fd37138fef21c9876a82e650d7e837c779625039e4848d1b3adfb"
+}

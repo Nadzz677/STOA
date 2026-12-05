@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE philosophers\n        SET slug = ?,\n            name = ?,\n            short_name = ?,\n            role_epithet = ?,\n            era = ?,\n            era_label = ?,\n            origin_city = ?,\n            lifespan = ?,\n            sort_year = ?,\n            bio = ?,\n            core_focus = ?,\n            spotlight_quote = ?,\n            spotlight_quote_ref = ?,\n            masterpiece_label = ?,\n            masterpiece_title = ?,\n            masterpiece_meta = ?,\n            is_spotlight = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 18
+    },
+    "nullable": []
+  },
+  "hash": "ac73ba50fa8ad09b5b91f7480a6ea7b5b85c8a4f60e50b194879f8d8ec75489e"
+}

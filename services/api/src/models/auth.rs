@@ -33,6 +33,7 @@ pub struct PractitionerUserDto {
     pub id: u64,
     pub username: String,
     pub email: Option<String>,
+    pub role: String,
     pub display_name: String,
     pub stoic_state_badge: String,
     pub current_streak_days: u32,

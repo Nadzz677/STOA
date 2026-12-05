@@ -8,7 +8,7 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    auth::resolve_user_id,
+    auth::{escape_like, require_authenticated_user, resolve_optional_user_or_guest},
     error::AppError,
     models::{
         common::{fetch_user_header, QuoteDto, TagDto},
@@ -22,7 +22,6 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 pub struct QuotesQuery {
-    pub user_id: Option<u64>,
     pub philosopher: Option<String>,
     pub tag: Option<String>,
     pub mode: Option<String>,
@@ -34,7 +33,7 @@ pub async fn get_quotes(
     headers: HeaderMap,
     Query(params): Query<QuotesQuery>,
 ) -> Result<Json<QuotesResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let user = fetch_user_header(&state.db, user_id).await?;
 
     let philosopher_slug = params
@@ -56,7 +55,7 @@ pub async fn get_quotes(
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(|s| format!("%{s}%"));
+        .map(|s| format!("%{}%", escape_like(s)));
 
     let saved_only = params
         .mode
@@ -72,7 +71,7 @@ pub async fn get_quotes(
         r#"
         SELECT id, slug, short_name
         FROM philosophers
-        ORDER BY id ASC
+        ORDER BY sort_year ASC, id ASC
         "#
     )
     .fetch_all(&state.db)
@@ -133,6 +132,7 @@ pub async fn get_quotes(
         SELECT
             q.id,
             q.philosopher_id,
+            q.work_id,
             p.slug AS philosopher_slug,
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
@@ -148,17 +148,17 @@ pub async fn get_quotes(
         FROM quotes q
         INNER JOIN philosophers p ON p.id = q.philosopher_id
         LEFT JOIN user_favorite_quotes ufq ON ufq.quote_id = q.id AND ufq.user_id = ?
-        WHERE (? IS NULL OR LOWER(p.slug) = ?)
+        WHERE (? IS NULL OR p.slug = ?)
           AND (? = FALSE OR ufq.is_bookmarked = TRUE)
           AND (
               ? IS NULL OR EXISTS (
                   SELECT 1
                   FROM quote_tags qt2
                   INNER JOIN tags t2 ON t2.id = qt2.tag_id
-                  WHERE qt2.quote_id = q.id AND LOWER(t2.slug) = ?
+                  WHERE qt2.quote_id = q.id AND t2.slug = ?
               )
           )
-          AND (? IS NULL OR q.body LIKE ? OR q.citation LIKE ? OR p.name LIKE ?)
+          AND (? IS NULL OR q.body LIKE ? ESCAPE '\\' OR q.citation LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
         ORDER BY q.favorites_count DESC, q.id ASC
         "#,
         user_id,
@@ -182,6 +182,7 @@ pub async fn get_quotes(
             QuoteDto {
                 id: q.id,
                 philosopher_id: q.philosopher_id,
+                work_id: q.work_id,
                 philosopher_slug: q.philosopher_slug,
                 philosopher_name: q.philosopher_name,
                 philosopher_short_name: q.philosopher_short_name,
@@ -212,10 +213,9 @@ pub async fn toggle_quote_bookmark(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(quote_id): Path<u64>,
-    payload: Option<Json<BookmarkToggleRequest>>,
+    _payload: Option<Json<BookmarkToggleRequest>>,
 ) -> Result<Json<BookmarkToggleResponseDto>, AppError> {
-    let fallback_id = payload.and_then(|Json(p)| p.user_id);
-    let user_id = resolve_user_id(&state.db, &headers, fallback_id).await?;
+    let user_id = require_authenticated_user(&state.db, &headers).await?;
 
     let mut tx = state.db.begin().await?;
 

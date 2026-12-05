@@ -1,16 +1,28 @@
+use std::sync::OnceLock;
+
 use argon2::{
-    password_hash::{rand_core::OsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString},
+    password_hash::{
+        rand_core::OsRng as ArgonOsRng, PasswordHash, PasswordHasher, PasswordVerifier, SaltString,
+    },
     Argon2,
 };
-use axum::http::{header::AUTHORIZATION, HeaderMap};
-use rand::RngCore;
+use axum::{
+    extract::{Request, State},
+    http::{header::AUTHORIZATION, HeaderMap},
+    middleware::Next,
+    response::Response,
+};
+use chrono::{Duration, Utc};
+use rand::{rngs::OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use sqlx::MySqlPool;
 
-use crate::error::AppError;
+use crate::{config::Config, error::AppError, state::AppState};
+
+static DUMMY_PASSWORD_HASH: OnceLock<String> = OnceLock::new();
 
 pub fn hash_password(password: &str) -> Result<String, AppError> {
-    let salt = SaltString::generate(&mut OsRng);
+    let salt = SaltString::generate(&mut ArgonOsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
@@ -26,6 +38,28 @@ pub fn verify_password(password: &str, hash: &str) -> bool {
         .is_ok()
 }
 
+pub async fn hash_password_async(password: String) -> Result<String, AppError> {
+    tokio::task::spawn_blocking(move || hash_password(&password))
+        .await
+        .map_err(|_| AppError::BadRequest("Password processing failed".to_string()))?
+}
+
+pub async fn verify_password_async(password: String, hash: String) -> bool {
+    tokio::task::spawn_blocking(move || verify_password(&password, &hash))
+        .await
+        .unwrap_or(false)
+}
+
+pub async fn verify_dummy_password_async(password: String) {
+    let dummy = DUMMY_PASSWORD_HASH
+        .get_or_init(|| {
+            hash_password("stoa_constant_time_dummy_key")
+                .unwrap_or_else(|_| "$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA".to_string())
+        })
+        .clone();
+    let _ = verify_password_async(password, dummy).await;
+}
+
 pub fn hash_token(raw_token: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(raw_token.as_bytes());
@@ -34,10 +68,14 @@ pub fn hash_token(raw_token: &str) -> String {
 
 pub fn generate_session_token() -> (String, String) {
     let mut bytes = [0u8; 32];
-    rand::thread_rng().fill_bytes(&mut bytes);
+    OsRng.fill_bytes(&mut bytes);
     let raw_token = hex::encode(bytes);
     let token_hash = hash_token(&raw_token);
     (raw_token, token_hash)
+}
+
+pub fn has_auth_header(headers: &HeaderMap) -> bool {
+    headers.contains_key(AUTHORIZATION)
 }
 
 pub fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
@@ -50,35 +88,171 @@ pub fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
         .filter(|token| !token.is_empty())
 }
 
-pub async fn resolve_user_id(
+async fn lookup_session_user(db: &MySqlPool, raw_token: &str) -> Result<u64, AppError> {
+    let token_hash = hash_token(raw_token);
+    let session = sqlx::query!(
+        r#"
+        SELECT user_id
+        FROM user_sessions
+        WHERE token_hash = ?
+          AND expires_at > UTC_TIMESTAMP()
+        LIMIT 1
+        "#,
+        token_hash
+    )
+    .fetch_optional(db)
+    .await?;
+
+    match session {
+        Some(row) => Ok(row.user_id),
+        None => Err(AppError::Unauthorized(
+            "Invalid or expired session token".to_string(),
+        )),
+    }
+}
+
+pub async fn require_authenticated_user(
     db: &MySqlPool,
     headers: &HeaderMap,
-    fallback_user_id: Option<u64>,
 ) -> Result<u64, AppError> {
-    if let Some(raw_token) = extract_bearer_token(headers) {
-        let token_hash = hash_token(raw_token);
-        let session = sqlx::query!(
-            r#"
-            SELECT user_id
-            FROM user_sessions
-            WHERE token_hash = ?
-              AND expires_at > UTC_TIMESTAMP()
-            LIMIT 1
-            "#,
-            token_hash
-        )
-        .fetch_optional(db)
-        .await?;
+    let raw_token = extract_bearer_token(headers)
+        .ok_or_else(|| AppError::Unauthorized("Authentication required".to_string()))?;
+    lookup_session_user(db, raw_token).await
+}
 
-        return match session {
-            Some(row) => Ok(row.user_id),
-            None => Err(AppError::Unauthorized(
-                "Invalid or expired session token".to_string(),
-            )),
-        };
+pub async fn resolve_optional_user_or_guest(
+    db: &MySqlPool,
+    headers: &HeaderMap,
+) -> Result<(u64, bool), AppError> {
+    if has_auth_header(headers) {
+        let user_id = require_authenticated_user(db, headers).await?;
+        return Ok((user_id, false));
+    }
+    Ok((1, true))
+}
+
+pub async fn require_admin_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let raw_token = extract_bearer_token(req.headers())
+        .ok_or_else(|| AppError::Unauthorized("Admin authentication required".to_string()))?;
+    let token_hash = hash_token(raw_token);
+
+    let row = sqlx::query!(
+        r#"
+        SELECT u.id, u.role
+        FROM user_sessions us
+        INNER JOIN users u ON u.id = us.user_id
+        WHERE us.token_hash = ?
+          AND us.expires_at > UTC_TIMESTAMP()
+        LIMIT 1
+        "#,
+        token_hash
+    )
+    .fetch_optional(&state.db)
+    .await?
+    .ok_or_else(|| AppError::Unauthorized("Invalid or expired session token".to_string()))?;
+
+    if !row.role.eq_ignore_ascii_case("ADMIN") {
+        return Err(AppError::Forbidden(
+            "Administrator privileges required".to_string(),
+        ));
     }
 
-    Ok(fallback_user_id.unwrap_or(1))
+    Ok(next.run(req).await)
+}
+
+pub async fn bootstrap_admin_user(db: &MySqlPool, config: &Config) -> Result<(), AppError> {
+    sqlx::query!(r#"DELETE FROM user_sessions WHERE expires_at <= UTC_TIMESTAMP()"#)
+        .execute(db)
+        .await?;
+
+    let (Some(admin_email), Some(admin_password)) =
+        (config.admin_email.as_ref(), config.admin_password.as_ref())
+    else {
+        tracing::info!("ADMIN_EMAIL / ADMIN_PASSWORD not configured; skipping admin bootstrap");
+        return Ok(());
+    };
+
+    if admin_password.len() < 8 {
+        tracing::warn!("ADMIN_PASSWORD is shorter than 8 characters; skipping admin bootstrap");
+        return Ok(());
+    }
+
+    let password_hash = hash_password_async(admin_password.clone()).await?;
+    let today = Utc::now().date_naive();
+
+    let existing = sqlx::query!(
+        r#"
+        SELECT id
+        FROM users
+        WHERE email = ? OR username = ?
+        LIMIT 1
+        "#,
+        admin_email,
+        config.admin_username
+    )
+    .fetch_optional(db)
+    .await?;
+
+    if let Some(row) = existing {
+        sqlx::query!(
+            r#"
+            UPDATE users
+            SET email = ?,
+                password_hash = ?,
+                role = 'ADMIN',
+                display_name = ?
+            WHERE id = ?
+            "#,
+            admin_email,
+            password_hash,
+            config.admin_display_name,
+            row.id
+        )
+        .execute(db)
+        .await?;
+        tracing::info!(admin_user_id = row.id, "Synchronized bootstrapped ADMIN user");
+    } else {
+        sqlx::query!(
+            r#"
+            INSERT INTO users (
+                username, email, password_hash, role, display_name,
+                stoic_state_badge, current_streak_days, longest_streak_days, last_active_date
+            )
+            VALUES (?, ?, ?, 'ADMIN', ?, 'Eudaimonia', 0, 0, ?)
+            "#,
+            config.admin_username,
+            admin_email,
+            password_hash,
+            config.admin_display_name,
+            today
+        )
+        .execute(db)
+        .await?;
+        tracing::info!("Created bootstrapped ADMIN user from environment configuration");
+    }
+
+    Ok(())
+}
+
+pub fn escape_like(input: &str) -> String {
+    let mut escaped = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '%' => escaped.push_str("\\%"),
+            '_' => escaped.push_str("\\_"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+pub fn session_expiry_utc() -> chrono::NaiveDateTime {
+    (Utc::now() + Duration::days(30)).naive_utc()
 }
 
 pub fn stoic_rank_for_streak(streak: u32) -> &'static str {
@@ -118,8 +292,10 @@ mod tests {
     fn bearer_token_extraction_handles_valid_and_invalid_headers() {
         let mut headers = HeaderMap::new();
         assert_eq!(extract_bearer_token(&headers), None);
+        assert!(!has_auth_header(&headers));
 
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Basic abc123"));
+        assert!(has_auth_header(&headers));
         assert_eq!(extract_bearer_token(&headers), None);
 
         headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer   tok_123  "));
@@ -127,6 +303,11 @@ mod tests {
 
         headers.insert(AUTHORIZATION, HeaderValue::from_static("bearer lowercase_tok"));
         assert_eq!(extract_bearer_token(&headers), Some("lowercase_tok"));
+    }
+
+    #[test]
+    fn like_escaping_prevents_wildcards() {
+        assert_eq!(escape_like("100%_test\\a"), "100\\%\\_test\\\\a");
     }
 
     #[test]

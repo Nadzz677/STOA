@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   Check,
@@ -41,17 +41,49 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
   const [copiedId, setCopiedId] = useState<number | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [shuffleSeed, setShuffleSeed] = useState(0);
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const hasActiveFilter = selectedPhilosopher !== "all" || selectedTag !== "";
 
   const handleCopy = async (quote: QuoteDto) => {
+    const text = `“${quote.body}” — ${quote.philosopherName}`;
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(`“${quote.body}” — ${quote.philosopherName}`);
+      await navigator.clipboard.writeText(text);
+      copied = true;
     } catch {
-      // Ignore restricted clipboard environments
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
     }
-    setCopiedId(quote.id);
-    window.setTimeout(() => setCopiedId(null), 1600);
+    if (copied) {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      setCopiedId(quote.id);
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopiedId(null);
+        copyTimerRef.current = null;
+      }, 1600);
+    }
   };
 
   const displayedQuotes = useMemo(() => {
@@ -237,8 +269,9 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
 
         <button
           type="button"
+          disabled={displayedQuotes.length === 0}
           onClick={() => displayedQuotes[0] && onOpenWallpaper(displayedQuotes[0])}
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-ink px-3.5 py-2.5 text-xs font-semibold text-surface transition hover:bg-ink/90"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-ink px-3.5 py-2.5 text-xs font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-45"
         >
           <Image className="h-3.5 w-3.5" />
           Craft

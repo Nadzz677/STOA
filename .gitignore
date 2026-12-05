@@ -6,14 +6,30 @@ apps/mobile/src-tauri/gen/
 
 # Environment & Secrets
 .env
-.env.local
-services/api/.env
+.env.*
+!.env.example
+!services/api/.env.example
+!apps/admin/.env.example
+!apps/mobile/.env.example
 .local/
 
-# SQLx Offline / Temp
+# Mobile Binaries & Signing Keys
+*.apk
+*.aab
+*.ipa
+*.keystore
+*.jks
+*.p12
+*.pem
+*.key
+keystore.properties
+
+# SQLx Temp
 .sqlx-temp/
 
-# Logs & OS
+# IDEs, Logs & OS
+.vscode/
+.idea/
 *.log
 .DS_Store
 Thumbs.db

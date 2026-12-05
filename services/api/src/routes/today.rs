@@ -3,11 +3,11 @@ use axum::{
     http::HeaderMap,
     Json,
 };
-use chrono::Local;
+use chrono::Utc;
 use serde::Deserialize;
 
 use crate::{
-    auth::{resolve_user_id, stoic_rank_for_streak},
+    auth::{require_authenticated_user, resolve_optional_user_or_guest, stoic_rank_for_streak},
     error::AppError,
     models::{
         common::{fetch_user_header, PassageDetailDto, QuoteDto, TagDto, UserHeaderDto},
@@ -20,24 +20,45 @@ use crate::{
     state::AppState,
 };
 
-#[derive(Debug, Deserialize)]
-pub struct TodayQuery {
-    pub user_id: Option<u64>,
+fn virtue_description(virtue: &str) -> &'static str {
+    match virtue {
+        "WISDOM" => "Discernment between what is truly good, what is base, and what lies outside our moral choice.",
+        "COURAGE" => "Steadfastness of soul under hardship, fear, or adversity without surrendering integrity.",
+        "JUSTICE" => "Fairness, civic solidarity, and rendering each fellow citizen their due in the human commonwealth.",
+        _ => "Self-mastery, deliberate restraint, and clarity of judgment in the face of impulse.",
+    }
+}
+
+fn trim_optional_note(value: Option<String>, field: &str) -> Result<Option<String>, AppError> {
+    let Some(raw) = value else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim().to_string();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > 4000 {
+        return Err(AppError::BadRequest(format!(
+            "{field} must be 4000 characters or fewer"
+        )));
+    }
+    Ok(Some(trimmed))
 }
 
 pub async fn get_today(
     State(state): State<AppState>,
     headers: HeaderMap,
-    Query(params): Query<TodayQuery>,
 ) -> Result<Json<TodayResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let user = fetch_user_header(&state.db, user_id).await?;
+    let today = Utc::now().date_naive();
 
     let axiom_row = sqlx::query!(
         r#"
         SELECT
             q.id,
             q.philosopher_id,
+            q.work_id,
             p.slug AS philosopher_slug,
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
@@ -89,6 +110,7 @@ pub async fn get_today(
     let mut axiom_of_the_day = QuoteDto {
         id: axiom_row.id,
         philosopher_id: axiom_row.philosopher_id,
+        work_id: axiom_row.work_id,
         philosopher_slug: axiom_row.philosopher_slug,
         philosopher_name: axiom_row.philosopher_name,
         philosopher_short_name: axiom_row.philosopher_short_name,
@@ -117,7 +139,9 @@ pub async fn get_today(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -141,6 +165,8 @@ pub async fn get_today(
         estimated_read_minutes: discourse_row.estimated_read_minutes,
         audio_duration_seconds: discourse_row.audio_duration_seconds,
         category: discourse_row.category,
+        sequence_order: discourse_row.sequence_order,
+        is_daily_discourse: discourse_row.is_daily_discourse,
     };
 
     let published_curation = sqlx::query!(
@@ -153,6 +179,7 @@ pub async fn get_today(
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
             dc.work_id,
+            w.title AS work_title,
             dc.source_citation,
             dc.axiom_text,
             dc.discourse_title,
@@ -160,11 +187,13 @@ pub async fn get_today(
             dc.estimated_read_minutes
         FROM daily_curations dc
         INNER JOIN philosophers p ON p.id = dc.philosopher_id
+        LEFT JOIN works w ON w.id = dc.work_id
         WHERE dc.status = 'PUBLISHED'
-          AND dc.publish_date <= CURRENT_DATE()
+          AND dc.publish_date <= ?
         ORDER BY dc.publish_date DESC, dc.id DESC
         LIMIT 1
-        "#
+        "#,
+        today
     )
     .fetch_optional(&state.db)
     .await?;
@@ -173,10 +202,12 @@ pub async fn get_today(
         virtue_name = cur.virtue.clone();
         virtue_greek = cur.virtue_greek.clone();
         axiom_of_the_day.philosopher_id = cur.philosopher_id;
+        axiom_of_the_day.work_id = cur.work_id;
         axiom_of_the_day.philosopher_slug = cur.philosopher_slug;
         axiom_of_the_day.philosopher_name = cur.philosopher_name.clone();
         axiom_of_the_day.philosopher_short_name = cur.philosopher_short_name;
         axiom_of_the_day.citation = cur.source_citation.clone();
+        axiom_of_the_day.source_subtitle = cur.work_title.clone();
         axiom_of_the_day.body = cur.axiom_text;
         axiom_of_the_day.virtue = cur.virtue;
         axiom_of_the_day.virtue_greek = cur.virtue_greek;
@@ -195,6 +226,9 @@ pub async fn get_today(
         if let Some(wid) = cur.work_id {
             daily_discourse.work_id = wid;
         }
+        if let Some(w_title) = cur.work_title {
+            daily_discourse.work_title = w_title;
+        }
     }
 
     let journal_row = sqlx::query!(
@@ -212,10 +246,12 @@ pub async fn get_today(
             general_reflection
         FROM journal_entries
         WHERE user_id = ?
-        ORDER BY entry_date DESC, id DESC
+          AND entry_date = ?
+        ORDER BY id DESC
         LIMIT 1
         "#,
-        user_id
+        user_id,
+        today
     )
     .fetch_optional(&state.db)
     .await?;
@@ -234,7 +270,7 @@ pub async fn get_today(
             general_reflection: j.general_reflection,
         },
         None => EveningExaminationDto {
-            entry_date: Local::now().format("%Y-%m-%d").to_string(),
+            entry_date: today.format("%Y-%m-%d").to_string(),
             routine_type: "EVENING".to_string(),
             prompt_text: "What was truly within your control today?".to_string(),
             controlled_reactions: true,
@@ -247,16 +283,16 @@ pub async fn get_today(
         },
     };
 
-    let date_label = Local::now().format("%A, %B %-d").to_string().to_uppercase();
+    let date_label = today.format("%A, %B %-d").to_string().to_uppercase();
 
     Ok(Json(TodayResponseDto {
         user,
         date_label,
-        routine_label: "Sunrise Routine".to_string(),
+        routine_label: "Daily Stoic Practice".to_string(),
         daily_virtue: DailyVirtueDto {
+            description: virtue_description(&virtue_name).to_string(),
             name: virtue_name,
             greek_term: virtue_greek,
-            description: "Self-mastery, deliberate restraint, and clarity of judgment in the face of impulse.".to_string(),
         },
         axiom_of_the_day,
         daily_discourse,
@@ -270,7 +306,6 @@ pub async fn get_today(
 
 #[derive(Debug, Deserialize)]
 pub struct JournalHistoryQuery {
-    pub user_id: Option<u64>,
     pub limit: Option<u32>,
 }
 
@@ -279,7 +314,7 @@ pub async fn get_journal_history(
     headers: HeaderMap,
     Query(params): Query<JournalHistoryQuery>,
 ) -> Result<Json<JournalHistoryResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let limit = params.limit.unwrap_or(14).clamp(1, 50) as i64;
 
     let rows = sqlx::query!(
@@ -330,7 +365,7 @@ pub async fn save_examination(
     headers: HeaderMap,
     Json(payload): Json<SaveExaminationRequest>,
 ) -> Result<Json<SaveExaminationResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, payload.user_id).await?;
+    let user_id = require_authenticated_user(&state.db, &headers).await?;
     let routine_type = payload
         .routine_type
         .as_deref()
@@ -345,10 +380,39 @@ pub async fn save_examination(
         ));
     }
 
-    let today = Local::now().date_naive();
-    let prompt_text = "What was truly within your control today?".to_string();
+    let reactions_note = trim_optional_note(payload.reactions_note, "reactionsNote")?;
+    let intentions_note = trim_optional_note(payload.intentions_note, "intentionsNote")?;
+    let efforts_note = trim_optional_note(payload.efforts_note, "effortsNote")?;
+    let general_reflection = trim_optional_note(payload.general_reflection, "generalReflection")?;
+
+    let today = Utc::now().date_naive();
+    let prompt_text = if routine_type == "MORNING" {
+        "What trials or duties may challenge your composure today?".to_string()
+    } else {
+        "What was truly within your control today?".to_string()
+    };
 
     let mut tx = state.db.begin().await?;
+
+    let user_row = sqlx::query!(
+        r#"
+        SELECT
+            id,
+            display_name,
+            stoic_state_badge,
+            current_streak_days,
+            longest_streak_days,
+            avatar_url,
+            last_active_date
+        FROM users
+        WHERE id = ?
+        FOR UPDATE
+        "#,
+        user_id
+    )
+    .fetch_optional(&mut *tx)
+    .await?
+    .ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))?;
 
     sqlx::query!(
         r#"
@@ -382,48 +446,28 @@ pub async fn save_examination(
         payload.controlled_reactions,
         payload.controlled_intentions,
         payload.controlled_efforts,
-        payload.reactions_note,
-        payload.intentions_note,
-        payload.efforts_note,
-        payload.general_reflection,
+        reactions_note,
+        intentions_note,
+        efforts_note,
+        general_reflection,
         payload.controlled_reactions,
         payload.controlled_intentions,
         payload.controlled_efforts,
-        payload.reactions_note,
-        payload.intentions_note,
-        payload.efforts_note,
-        payload.general_reflection
+        reactions_note,
+        intentions_note,
+        efforts_note,
+        general_reflection
     )
     .execute(&mut *tx)
     .await?;
 
-    let user_row = sqlx::query!(
-        r#"
-        SELECT
-            id,
-            display_name,
-            stoic_state_badge,
-            current_streak_days,
-            longest_streak_days,
-            avatar_url,
-            last_active_date
-        FROM users
-        WHERE id = ?
-        FOR UPDATE
-        "#,
-        user_id
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("User {user_id} not found")))?;
-
     let yesterday = today - chrono::Duration::days(1);
-    let (new_streak, streak_incremented) = match user_row.last_active_date {
-        Some(last_date) if last_date == today => (user_row.current_streak_days, false),
-        Some(last_date) if last_date == yesterday => (user_row.current_streak_days + 1, true),
-        None => (user_row.current_streak_days.max(1), true),
-        Some(_) => (1, true),
+    let new_streak = match user_row.last_active_date {
+        Some(last_date) if last_date >= today => user_row.current_streak_days.max(1),
+        Some(last_date) if last_date == yesterday => user_row.current_streak_days.saturating_add(1),
+        _ => 1,
     };
+    let streak_incremented = new_streak > user_row.current_streak_days;
 
     let new_longest = user_row.longest_streak_days.max(new_streak);
     let new_badge = stoic_rank_for_streak(new_streak).to_string();
@@ -464,10 +508,10 @@ pub async fn save_examination(
             controlled_reactions: payload.controlled_reactions,
             controlled_intentions: payload.controlled_intentions,
             controlled_efforts: payload.controlled_efforts,
-            reactions_note: payload.reactions_note,
-            intentions_note: payload.intentions_note,
-            efforts_note: payload.efforts_note,
-            general_reflection: payload.general_reflection,
+            reactions_note,
+            intentions_note,
+            efforts_note,
+            general_reflection,
         },
         streak_incremented,
     }))

@@ -1,15 +1,13 @@
-import { useEffect, useState } from "react";
-import { stoaApi } from "./lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiHttpError, setUnauthorizedListener, stoaApi } from "./lib/api";
 import {
   buildSeedFigures,
   buildSeedLibrary,
-  buildSeedProfile,
   buildSeedQuotes,
   buildSeedToday,
 } from "./lib/mockSeed";
 import type {
   AuthResponseDto,
-  DataSource,
   FiguresResponseDto,
   LibraryResponseDto,
   PassageDetailDto,
@@ -34,9 +32,17 @@ import { LibraryScreen } from "./screens/LibraryScreen";
 import { QuotesScreen } from "./screens/QuotesScreen";
 import { FiguresScreen } from "./screens/FiguresScreen";
 
+function useDebouncedValue<T>(value: T, delayMs: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+  return debounced;
+}
+
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("today");
-  const [source, setSource] = useState<DataSource>("seed");
   const [authVersion, setAuthVersion] = useState(0);
 
   const [todayData, setTodayData] = useState<TodayResponseDto>(() => buildSeedToday());
@@ -46,26 +52,42 @@ export function App() {
 
   const [libraryCategory, setLibraryCategory] = useState("ALL");
   const [libraryQuery, setLibraryQuery] = useState("");
+  const debouncedLibraryQuery = useDebouncedValue(libraryQuery, 250);
 
   const [quotesPhilosopher, setQuotesPhilosopher] = useState("all");
   const [quotesTag, setQuotesTag] = useState("");
   const [quotesSavedOnly, setQuotesSavedOnly] = useState(false);
   const [quotesQuery, setQuotesQuery] = useState("");
+  const debouncedQuotesQuery = useDebouncedValue(quotesQuery, 250);
 
   const [figuresEra, setFiguresEra] = useState("ALL_ERAS");
   const [figuresQuery, setFiguresQuery] = useState("");
+  const debouncedFiguresQuery = useDebouncedValue(figuresQuery, 250);
 
   const [readerSession, setReaderSession] = useState<ReaderSession | null>(null);
   const [figureDetail, setFigureDetail] = useState<PhilosopherDetailResponseDto | null>(null);
   const [wallpaperQuote, setWallpaperQuote] = useState<QuoteDto | null>(null);
 
   const [profileOpen, setProfileOpen] = useState(false);
-  const [profileData, setProfileData] = useState<PractitionerProfileDto>(() => buildSeedProfile());
+  const [profileInitialTab, setProfileInitialTab] = useState<"overview" | "preferences" | "account">("overview");
+  const [profileData, setProfileData] = useState<PractitionerProfileDto | null>(null);
+
+  const quotesSavedOnlyRef = useRef(quotesSavedOnly);
+  quotesSavedOnlyRef.current = quotesSavedOnly;
 
   const hasModalOpen = Boolean(
     readerSession || figureDetail || wallpaperQuote || profileOpen
   );
 
+  // Sync unauthorized listener so expired tokens refresh UI immediately
+  useEffect(() => {
+    setUnauthorizedListener(() => {
+      setAuthVersion((v) => v + 1);
+    });
+    return () => setUnauthorizedListener(null);
+  }, []);
+
+  // Lock background body scroll whenever any sheet/modal is open
   useEffect(() => {
     if (!hasModalOpen) return;
     const prevOverflow = document.body.style.overflow;
@@ -75,71 +97,126 @@ export function App() {
     };
   }, [hasModalOpen]);
 
+  // Integrate modal stack with Android hardware/gesture Back via History API
+  const modalDepthRef = useRef(0);
   useEffect(() => {
-    let active = true;
-    stoaApi.getToday().then((res) => {
-      if (!active) return;
-      setTodayData(res.data);
-      setSource(res.source);
-    });
-    return () => {
-      active = false;
+    if (hasModalOpen && modalDepthRef.current === 0) {
+      window.history.pushState({ stoaModal: true }, "");
+      modalDepthRef.current = 1;
+    } else if (!hasModalOpen && modalDepthRef.current > 0) {
+      modalDepthRef.current = 0;
+      if (window.history.state?.stoaModal) {
+        window.history.back();
+      }
+    }
+  }, [hasModalOpen]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (wallpaperQuote) {
+        setWallpaperQuote(null);
+      } else if (readerSession) {
+        setReaderSession(null);
+      } else if (figureDetail) {
+        setFigureDetail(null);
+      } else if (profileOpen) {
+        setProfileOpen(false);
+      }
+      modalDepthRef.current = 0;
     };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [wallpaperQuote, readerSession, figureDetail, profileOpen]);
+
+  const handleSelectTab = (tab: TabKey) => {
+    setActiveTab(tab);
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  };
+
+  useEffect(() => {
+    const controller = new AbortController();
+    stoaApi
+      .getToday(controller.signal)
+      .then((res) => {
+        setTodayData(res.data);
+      })
+      .catch(() => {
+        // Ignore aborts
+      });
+    return () => controller.abort();
   }, [authVersion]);
 
   useEffect(() => {
-    let active = true;
-    stoaApi.getLibrary({ category: libraryCategory, q: libraryQuery }).then((res) => {
-      if (!active) return;
-      setLibraryData(res.data);
-      setSource(res.source);
-    });
-    return () => {
-      active = false;
-    };
-  }, [libraryCategory, libraryQuery, authVersion]);
-
-  useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     stoaApi
-      .getQuotes({
-        philosopher: quotesPhilosopher,
-        tag: quotesTag,
-        mode: quotesSavedOnly ? "saved" : "trending",
-        q: quotesQuery,
-      })
+      .getLibrary({ category: libraryCategory, q: debouncedLibraryQuery }, controller.signal)
       .then((res) => {
-        if (!active) return;
-        setQuotesData(res.data);
-        setSource(res.source);
+        setLibraryData(res.data);
+      })
+      .catch(() => {
+        // Ignore aborts
       });
-    return () => {
-      active = false;
-    };
-  }, [quotesPhilosopher, quotesTag, quotesSavedOnly, quotesQuery, authVersion]);
+    return () => controller.abort();
+  }, [libraryCategory, debouncedLibraryQuery, authVersion]);
+
+  const reloadQuotes = useCallback(
+    (signal?: AbortSignal) => {
+      return stoaApi
+        .getQuotes(
+          {
+            philosopher: quotesPhilosopher,
+            tag: quotesTag,
+            mode: quotesSavedOnly ? "saved" : "trending",
+            q: debouncedQuotesQuery,
+          },
+          signal
+        )
+        .then((res) => {
+          setQuotesData(res.data);
+        });
+    },
+    [quotesPhilosopher, quotesTag, quotesSavedOnly, debouncedQuotesQuery]
+  );
 
   useEffect(() => {
-    let active = true;
-    stoaApi.getFigures({ era: figuresEra, q: figuresQuery }).then((res) => {
-      if (!active) return;
-      setFiguresData(res.data);
-      setSource(res.source);
+    const controller = new AbortController();
+    reloadQuotes(controller.signal).catch(() => {
+      // Ignore aborts
     });
-    return () => {
-      active = false;
-    };
-  }, [figuresEra, figuresQuery, authVersion]);
+    return () => controller.abort();
+  }, [reloadQuotes, authVersion]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    stoaApi
+      .getFigures({ era: figuresEra, q: debouncedFiguresQuery }, controller.signal)
+      .then((res) => {
+        setFiguresData(res.data);
+      })
+      .catch(() => {
+        // Ignore aborts
+      });
+    return () => controller.abort();
+  }, [figuresEra, debouncedFiguresQuery, authVersion]);
+
+  const openAuthPrompt = async () => {
+    setProfileInitialTab("account");
+    setProfileOpen(true);
+    if (!profileData) {
+      const res = await stoaApi.getProfile();
+      setProfileData(res.data);
+    }
+  };
 
   const handleOpenProfileSheet = async () => {
+    setProfileInitialTab("overview");
     setProfileOpen(true);
-    const res = await stoaApi.getProfile(todayData.user.id);
-    setSource(res.source);
+    const res = await stoaApi.getProfile();
     setProfileData(res.data);
   };
 
   const handleUpdateProfile = async (payload: UpdateProfileRequest) => {
     const res = await stoaApi.updateProfile(payload);
-    setSource(res.source);
     setProfileData(res.data);
     setTodayData((prev) => ({
       ...prev,
@@ -162,7 +239,7 @@ export function App() {
   const handleLogout = async () => {
     await stoaApi.logout();
     setAuthVersion((v) => v + 1);
-    const res = await stoaApi.getProfile(1);
+    const res = await stoaApi.getProfile();
     setProfileData(res.data);
   };
 
@@ -176,8 +253,7 @@ export function App() {
   };
 
   const handleOpenWork = async (workSlug: string, currentPassageId?: number) => {
-    const res = await stoaApi.getWorkReader(workSlug, todayData.user.id);
-    setSource(res.source);
+    const res = await stoaApi.getWorkReader(workSlug);
     const { work, passages, activeProgress } = res.data;
     const targetId = currentPassageId ?? activeProgress?.currentPassageId;
     const idx = targetId ? Math.max(0, passages.findIndex((p) => p.id === targetId)) : 0;
@@ -193,7 +269,6 @@ export function App() {
 
   const handleOpenAnthology = async (anthologySlug: string) => {
     const res = await stoaApi.getAnthologyReader(anthologySlug);
-    setSource(res.source);
     setReaderSession({
       collectionTitle: res.data.anthology.title,
       subtitle: `${res.data.passages.length} curated passages`,
@@ -203,23 +278,15 @@ export function App() {
   };
 
   const handleOpenFigureProfile = async (philosopherSlug: string) => {
-    const res = await stoaApi.getFigureDetail(philosopherSlug, todayData.user.id);
-    setSource(res.source);
+    const res = await stoaApi.getFigureDetail(philosopherSlug);
     setFigureDetail(res.data);
   };
 
   const handleReadFigureCanon = async (philosopherSlug: string) => {
-    const res = await stoaApi.getFigureDetail(philosopherSlug, todayData.user.id);
-    setSource(res.source);
-    const { philosopher, works, passages } = res.data;
-    if (works.length > 0 && passages.length > 0) {
-      setReaderSession({
-        collectionTitle: works[0].title,
-        subtitle: philosopher.name,
-        workId: works[0].id,
-        passages,
-        initialIndex: 0,
-      });
+    const res = await stoaApi.getFigureDetail(philosopherSlug);
+    const { works, passages } = res.data;
+    if (works.length > 0) {
+      await handleOpenWork(works[0].slug);
     } else if (passages.length > 0) {
       handleOpenSinglePassage(passages[0]);
     } else {
@@ -234,6 +301,7 @@ export function App() {
     total: number,
     completed: boolean
   ) => {
+    const targetWorkId = passage.workId || workId;
     const pct = completed
       ? 100
       : Math.min(95, Math.max(10, Math.round(((index + 1) / Math.max(total, 1)) * 100)));
@@ -247,85 +315,101 @@ export function App() {
             passage.estimatedReadMinutes
         );
 
-    const res = await stoaApi.updateReadingProgress({
-      userId: todayData.user.id,
-      workId,
-      currentPassageId: passage.id,
-      progressPercent: pct,
-      minutesRemaining: remainingMinutes,
-    });
-    setSource(res.source);
-    setLibraryData((prev) => ({
-      ...prev,
-      activeProgress: res.data,
-    }));
+    try {
+      const res = await stoaApi.updateReadingProgress({
+        workId: targetWorkId,
+        currentPassageId: passage.id,
+        progressPercent: pct,
+        minutesRemaining: remainingMinutes,
+      });
+      setLibraryData((prev) => ({
+        ...prev,
+        activeProgress: res.data,
+      }));
+    } catch (err) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        // Guests can still read passages seamlessly without saving progress to DB
+        return;
+      }
+      throw err;
+    }
   };
 
   const handleDrawRandomFragment = async () => {
     const res = await stoaApi.getRandomFragment();
-    setSource(res.source);
     handleOpenSinglePassage(res.data);
   };
 
   const handleSaveExamination = async (payload: SaveExaminationRequest) => {
-    const res = await stoaApi.saveExamination(payload);
-    setSource(res.source);
-    setTodayData((prev) => ({
-      ...prev,
-      user: res.data.user,
-      eveningExamination: res.data.examination,
-    }));
-    return res.data;
+    try {
+      const res = await stoaApi.saveExamination(payload);
+      setTodayData((prev) => ({
+        ...prev,
+        user: res.data.user,
+        eveningExamination: res.data.examination,
+      }));
+      return res.data;
+    } catch (err) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        await openAuthPrompt();
+      }
+      throw err;
+    }
   };
 
   const handleToggleBookmark = async (quoteId: number) => {
-    const res = await stoaApi.toggleQuoteBookmark(quoteId, todayData.user.id);
-    setSource(res.source);
-    const { isBookmarked, favoritesCount } = res.data;
+    try {
+      const res = await stoaApi.toggleQuoteBookmark(quoteId);
+      const { isBookmarked, favoritesCount } = res.data;
 
-    setTodayData((prev) => ({
-      ...prev,
-      axiomOfTheDay:
-        prev.axiomOfTheDay.id === quoteId
-          ? { ...prev.axiomOfTheDay, isBookmarked, favoritesCount }
-          : prev.axiomOfTheDay,
-    }));
-
-    setQuotesData((prev) => {
-      const updated = prev.quotes.map((q) =>
-        q.id === quoteId ? { ...q, isBookmarked, favoritesCount } : q
-      );
-      return {
+      setTodayData((prev) => ({
         ...prev,
-        quotes: quotesSavedOnly ? updated.filter((q) => q.isBookmarked) : updated,
-      };
-    });
+        axiomOfTheDay:
+          prev.axiomOfTheDay.id === quoteId
+            ? { ...prev.axiomOfTheDay, isBookmarked, favoritesCount }
+            : prev.axiomOfTheDay,
+      }));
 
-    setFigureDetail((prev) =>
-      prev
-        ? {
+      if (quotesSavedOnlyRef.current && isBookmarked) {
+        await reloadQuotes();
+      } else {
+        setQuotesData((prev) => {
+          const updated = prev.quotes.map((q) =>
+            q.id === quoteId ? { ...q, isBookmarked, favoritesCount } : q
+          );
+          return {
             ...prev,
-            quotes: prev.quotes.map((q) =>
-              q.id === quoteId ? { ...q, isBookmarked, favoritesCount } : q
-            ),
-          }
-        : null
-    );
+            quotes: quotesSavedOnlyRef.current ? updated.filter((q) => q.isBookmarked) : updated,
+          };
+        });
+      }
+
+      setFigureDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              quotes: prev.quotes.map((q) =>
+                q.id === quoteId ? { ...q, isBookmarked, favoritesCount } : q
+              ),
+            }
+          : null
+      );
+    } catch (err) {
+      if (err instanceof ApiHttpError && err.status === 401) {
+        await openAuthPrompt();
+      }
+    }
   };
 
   const handleNavigateQuotesFromFigure = (philosopherSlug: string) => {
     setQuotesPhilosopher(philosopherSlug);
     setQuotesSavedOnly(false);
-    setActiveTab("quotes");
+    handleSelectTab("quotes");
   };
 
   return (
     <div className="min-h-screen bg-parchment text-ink">
-      <HeaderBar
-        user={todayData.user}
-        source={source}
-        onOpenProfile={handleOpenProfileSheet}
-      />
+      <HeaderBar user={todayData.user} onOpenProfile={handleOpenProfileSheet} />
 
       <main className="mx-auto max-w-md px-4 pt-5 pb-28">
         {activeTab === "today" && (
@@ -377,7 +461,7 @@ export function App() {
         )}
       </main>
 
-      <BottomTabBar activeTab={activeTab} onSelectTab={setActiveTab} />
+      <BottomTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
 
       <PassageReaderSheet
         session={readerSession}
@@ -395,6 +479,7 @@ export function App() {
       <ProfileSheet
         open={profileOpen}
         profile={profileData}
+        initialTab={profileInitialTab}
         onClose={() => setProfileOpen(false)}
         onUpdateProfile={handleUpdateProfile}
         onAuthSuccess={handleAuthSuccess}

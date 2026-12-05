@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "UPDATE philosophers SET is_spotlight = FALSE WHERE is_spotlight = TRUE AND id <> ?",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": []
+  },
+  "hash": "9050d29460fee523d877fc953c81d7c3ed7293f3b48d70c3dc336843e6779d15"
+}

@@ -8,7 +8,7 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    auth::resolve_user_id,
+    auth::resolve_optional_user_or_guest,
     error::AppError,
     models::{
         common::{fetch_user_header, PassageDetailDto, QuoteDto, TagDto},
@@ -22,7 +22,6 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 pub struct FiguresQuery {
-    pub user_id: Option<u64>,
     pub era: Option<String>,
     pub q: Option<String>,
 }
@@ -32,14 +31,18 @@ pub async fn get_figures(
     headers: HeaderMap,
     Query(params): Query<FiguresQuery>,
 ) -> Result<Json<FiguresResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
     let user = fetch_user_header(&state.db, user_id).await?;
 
     let era_filter = params
         .era
         .as_deref()
         .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("ALL") && !s.eq_ignore_ascii_case("ALL_ERAS"))
+        .filter(|s| {
+            !s.is_empty()
+                && !s.eq_ignore_ascii_case("ALL")
+                && !s.eq_ignore_ascii_case("ALL_ERAS")
+        })
         .map(|s| s.to_uppercase());
 
     let rows = sqlx::query!(
@@ -116,6 +119,7 @@ pub async fn get_figures(
         .collect();
 
     let spotlight_sage = all_profiles.iter().find(|p| p.is_spotlight).cloned();
+    let spotlight_id = spotlight_sage.as_ref().map(|p| p.id);
 
     let search_lower = params
         .q
@@ -126,7 +130,7 @@ pub async fn get_figures(
 
     let masters: Vec<PhilosopherProfileDto> = all_profiles
         .into_iter()
-        .filter(|p| !p.is_spotlight)
+        .filter(|p| Some(p.id) != spotlight_id)
         .filter(|p| match &era_filter {
             Some(era) => p.era.eq_ignore_ascii_case(era),
             None => true,
@@ -148,7 +152,7 @@ pub async fn get_figures(
     Ok(Json(FiguresResponseDto {
         user,
         era_counts: EraCountsDto {
-            total_eras: 5,
+            total_eras: 3,
             total_masters: masters.len() as u32,
             early_stoa,
             middle_stoa,
@@ -159,18 +163,12 @@ pub async fn get_figures(
     }))
 }
 
-#[derive(Debug, Deserialize)]
-pub struct FigureDetailQuery {
-    pub user_id: Option<u64>,
-}
-
 pub async fn get_figure_detail(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path(slug): Path<String>,
-    Query(params): Query<FigureDetailQuery>,
 ) -> Result<Json<PhilosopherDetailResponseDto>, AppError> {
-    let user_id = resolve_user_id(&state.db, &headers, params.user_id).await?;
+    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
 
     let p = sqlx::query!(
         r#"
@@ -286,7 +284,9 @@ pub async fn get_figure_detail(
             pa.body_text,
             pa.estimated_read_minutes,
             pa.audio_duration_seconds,
-            pa.category
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
         FROM passages pa
         INNER JOIN works w ON w.id = pa.work_id
         INNER JOIN philosophers ph ON ph.id = w.philosopher_id
@@ -312,6 +312,8 @@ pub async fn get_figure_detail(
             estimated_read_minutes: pa.estimated_read_minutes,
             audio_duration_seconds: pa.audio_duration_seconds,
             category: pa.category,
+            sequence_order: pa.sequence_order,
+            is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
 
@@ -344,6 +346,7 @@ pub async fn get_figure_detail(
         SELECT
             q.id,
             q.philosopher_id,
+            q.work_id,
             p.slug AS philosopher_slug,
             p.name AS philosopher_name,
             p.short_name AS philosopher_short_name,
@@ -375,6 +378,7 @@ pub async fn get_figure_detail(
             QuoteDto {
                 id: q.id,
                 philosopher_id: q.philosopher_id,
+                work_id: q.work_id,
                 philosopher_slug: q.philosopher_slug,
                 philosopher_name: q.philosopher_name,
                 philosopher_short_name: q.philosopher_short_name,

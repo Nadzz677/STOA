@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE philosophers ph\n        SET\n            ph.books_display_count = (SELECT COUNT(*) FROM works w WHERE w.philosopher_id = ph.id),\n            ph.passages_display_count = (\n                SELECT COUNT(*) FROM passages pa\n                INNER JOIN works w ON w.id = pa.work_id\n                WHERE w.philosopher_id = ph.id\n            ),\n            ph.quotes_display_count = (SELECT COUNT(*) FROM quotes q WHERE q.philosopher_id = ph.id)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 0
+    },
+    "nullable": []
+  },
+  "hash": "f733a8c97a5404e298395e25ac21145328772e241d8dddfcbf6ba30a0cb233d4"
+}

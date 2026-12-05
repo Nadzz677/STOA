@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Download, Sparkles, X } from "lucide-react";
 import type { QuoteDto } from "../types/api";
 
@@ -80,7 +80,22 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
   const [themeIndex, setThemeIndex] = useState(0);
   const [aspectIndex, setAspectIndex] = useState(0);
   const [exporting, setExporting] = useState(false);
-  const [downloaded, setDownloaded] = useState(false);
+  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExportMessage(null);
+    setExportError(null);
+  }, [quote?.id, themeIndex, aspectIndex]);
+
+  useEffect(() => {
+    if (!quote) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [quote, onClose]);
 
   if (!quote) return null;
 
@@ -89,6 +104,8 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
 
   const handleExportPng = async () => {
     setExporting(true);
+    setExportError(null);
+    setExportMessage(null);
     try {
       if (document.fonts?.ready) {
         await document.fonts.ready;
@@ -98,7 +115,10 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       canvas.width = aspect.width;
       canvas.height = aspect.height;
       const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+      if (!ctx) {
+        setExportError("Canvas rendering unavailable on this device.");
+        return;
+      }
 
       // Base background
       ctx.fillStyle = theme.bg;
@@ -107,8 +127,8 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       // Subtle paper grain speckles
       ctx.fillStyle = theme.grain;
       for (let i = 0; i < 4200; i += 1) {
-        const gx = ((i * 7919) % canvas.width);
-        const gy = ((i * 104729) % canvas.height);
+        const gx = (i * 7919) % canvas.width;
+        const gy = (i * 104729) % canvas.height;
         ctx.fillRect(gx, gy, 2, 2);
       }
 
@@ -143,12 +163,24 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       ctx.lineTo(canvas.width / 2 + 48, topY + 34);
       ctx.stroke();
 
-      // Main centered quote body
-      const quoteFontSize = quote.body.length > 110 ? 52 : 60;
-      const lineHeight = Math.round(quoteFontSize * 1.42);
-      ctx.font = `400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
+      // Auto-fit quote font size so long quotes never collide with header/footer
+      const footerY = aspect.id === "lockscreen" ? canvas.height - 290 : canvas.height - 190;
+      const maxBodyHeight = footerY - topY - 190;
+      let quoteFontSize = quote.body.length > 110 ? 52 : 60;
+      let lineHeight = Math.round(quoteFontSize * 1.42);
+      let lines: string[] = [];
+
+      while (quoteFontSize >= 32) {
+        ctx.font = `400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
+        lines = wrapCanvasLines(ctx, `“${quote.body}”`, canvas.width - 230);
+        lineHeight = Math.round(quoteFontSize * 1.42);
+        if (lines.length * lineHeight <= maxBodyHeight) {
+          break;
+        }
+        quoteFontSize -= 4;
+      }
+
       ctx.fillStyle = theme.text;
-      const lines = wrapCanvasLines(ctx, `“${quote.body}”`, canvas.width - 230);
       const totalTextHeight = lines.length * lineHeight;
       const startY = canvas.height / 2 - totalTextHeight / 2 + lineHeight * 0.35;
 
@@ -157,7 +189,6 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       });
 
       // Bottom rule, author & citation
-      const footerY = aspect.id === "lockscreen" ? canvas.height - 290 : canvas.height - 190;
       ctx.strokeStyle = theme.accent;
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -176,17 +207,49 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
       const blob = await new Promise<Blob | null>((resolve) =>
         canvas.toBlob(resolve, "image/png")
       );
-      if (!blob) return;
+      if (!blob) {
+        setExportError("Failed to encode wallpaper PNG.");
+        return;
+      }
+
+      const safeSlug =
+        quote.philosopherSlug
+          .replace(/[^a-z0-9-]/gi, "-")
+          .toLowerCase()
+          .slice(0, 64) || "quote";
+      const fileName = `stoa-${safeSlug}-${aspect.id}.png`;
+      const file = new File([blob], fileName, { type: "image/png" });
+
+      if (
+        typeof navigator !== "undefined" &&
+        typeof navigator.share === "function" &&
+        typeof navigator.canShare === "function" &&
+        navigator.canShare({ files: [file] })
+      ) {
+        await navigator.share({
+          files: [file],
+          title: `STOA — ${quote.philosopherName}`,
+        });
+        setExportMessage(`Shared ${aspect.width}×${aspect.height} PNG`);
+        return;
+      }
 
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `stoa-${quote.philosopherSlug}-${aspect.id}.png`;
+      link.download = fileName;
+      link.style.display = "none";
+      document.body.appendChild(link);
       link.click();
-      URL.revokeObjectURL(url);
+      document.body.removeChild(link);
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-      setDownloaded(true);
-      window.setTimeout(() => setDownloaded(false), 2400);
+      setExportMessage(`Saved ${aspect.width}×${aspect.height} PNG`);
+    } catch (err) {
+      if (err instanceof Error && err.name === "AbortError") {
+        return;
+      }
+      setExportError("Could not export wallpaper image on this device.");
     } finally {
       setExporting(false);
     }
@@ -194,6 +257,9 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-[2px]"
       role="dialog"
       aria-modal="true"
@@ -275,6 +341,12 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
           ))}
         </div>
 
+        {exportError && (
+          <div className="mt-3 rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
+            {exportError}
+          </div>
+        )}
+
         <button
           type="button"
           disabled={exporting}
@@ -284,9 +356,7 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
           <Download className="h-4 w-4" />
           {exporting
             ? "Rendering PNG..."
-            : downloaded
-              ? `Saved ${aspect.width}×${aspect.height} PNG`
-              : `Export ${aspect.width}×${aspect.height} PNG`}
+            : exportMessage ?? `Export ${aspect.width}×${aspect.height} PNG`}
         </button>
       </div>
     </div>

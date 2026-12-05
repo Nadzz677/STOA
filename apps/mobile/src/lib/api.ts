@@ -35,12 +35,22 @@ import {
   SEED_WORKS,
 } from "./mockSeed";
 
-const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL?.replace(/\/$/, "") || "http://localhost:8080";
+function resolveApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "");
+  if (configured) return configured;
+  return "http://localhost:8080";
+}
 
+const API_BASE_URL = resolveApiBaseUrl();
 const AUTH_TOKEN_KEY = "stoa_auth_token";
 
-export function getAuthToken(): string | null {
+let unauthorizedListener: (() => void) | null = null;
+
+export function setUnauthorizedListener(fn: (() => void) | null): void {
+  unauthorizedListener = fn;
+}
+
+function getAuthToken(): string | null {
   try {
     return window.localStorage.getItem(AUTH_TOKEN_KEY);
   } catch {
@@ -48,7 +58,7 @@ export function getAuthToken(): string | null {
   }
 }
 
-export function setAuthToken(token: string): void {
+function setAuthToken(token: string): void {
   try {
     window.localStorage.setItem(AUTH_TOKEN_KEY, token);
   } catch {
@@ -56,7 +66,7 @@ export function setAuthToken(token: string): void {
   }
 }
 
-export function clearAuthToken(): void {
+function clearAuthToken(): void {
   try {
     window.localStorage.removeItem(AUTH_TOKEN_KEY);
   } catch {
@@ -64,7 +74,7 @@ export function clearAuthToken(): void {
   }
 }
 
-class ApiHttpError extends Error {
+export class ApiHttpError extends Error {
   status: number;
 
   constructor(status: number, message: string) {
@@ -73,14 +83,18 @@ class ApiHttpError extends Error {
   }
 }
 
+function isNetworkFailure(err: unknown): boolean {
+  return !(err instanceof ApiHttpError);
+}
+
 async function fetchJsonWithTimeout<T>(
   path: string,
-  init?: RequestInit,
-  timeoutMs = 2500
+  init?: RequestInit & { skipAuth?: boolean },
+  timeoutMs = 8000
 ): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
-  const token = getAuthToken();
+  const token = init?.skipAuth ? null : getAuthToken();
 
   try {
     const response = await fetch(`${API_BASE_URL}${path}`, {
@@ -91,17 +105,21 @@ async function fetchJsonWithTimeout<T>(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...init?.headers,
       },
-      signal: controller.signal,
+      signal: init?.signal ?? controller.signal,
     });
     if (!response.ok) {
       if (response.status === 401 && token && !path.startsWith("/api/auth/")) {
         clearAuthToken();
+        unauthorizedListener?.();
       }
       let message = `HTTP ${response.status} from ${path}`;
       try {
         const errBody = (await response.json()) as { error?: string };
         if (errBody?.error) {
-          message = errBody.error.replace(/^(Bad request|Unauthorized|Conflict):\s*/i, "");
+          message = errBody.error.replace(
+            /^(Bad request|Unauthorized|Forbidden|Conflict|Resource not found|Too many requests):\s*/i,
+            ""
+          );
         }
       } catch {
         // Ignore invalid JSON error payload
@@ -114,12 +132,24 @@ async function fetchJsonWithTimeout<T>(
   }
 }
 
+async function fetchPublicGetWithGuestRetry<T>(path: string, signal?: AbortSignal): Promise<T> {
+  try {
+    return await fetchJsonWithTimeout<T>(path, { signal });
+  } catch (err) {
+    if (err instanceof ApiHttpError && err.status === 401) {
+      return await fetchJsonWithTimeout<T>(path, { skipAuth: true, signal });
+    }
+    throw err;
+  }
+}
+
 export const stoaApi = {
-  async getToday(userId = 1): Promise<ApiResult<TodayResponseDto>> {
+  async getToday(signal?: AbortSignal): Promise<ApiResult<TodayResponseDto>> {
     try {
-      const data = await fetchJsonWithTimeout<TodayResponseDto>(`/api/today?user_id=${userId}`);
+      const data = await fetchPublicGetWithGuestRetry<TodayResponseDto>(`/api/today`, signal);
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedToday(), source: "seed" };
     }
   },
@@ -128,15 +158,17 @@ export const stoaApi = {
     payload: SaveExaminationRequest
   ): Promise<ApiResult<SaveExaminationResponseDto>> {
     try {
+      const { userId: _ignored, ...body } = payload;
       const data = await fetchJsonWithTimeout<SaveExaminationResponseDto>(
         `/api/today/examination`,
         {
           method: "POST",
-          body: JSON.stringify(payload),
+          body: JSON.stringify(body),
         }
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return {
         data: {
           user: SEED_USER,
@@ -159,13 +191,14 @@ export const stoaApi = {
     }
   },
 
-  async getJournalHistory(userId = 1, limit = 14): Promise<ApiResult<JournalHistoryResponseDto>> {
+  async getJournalHistory(limit = 14): Promise<ApiResult<JournalHistoryResponseDto>> {
     try {
-      const data = await fetchJsonWithTimeout<JournalHistoryResponseDto>(
-        `/api/journal?user_id=${userId}&limit=${limit}`
+      const data = await fetchPublicGetWithGuestRetry<JournalHistoryResponseDto>(
+        `/api/journal?limit=${limit}`
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return {
         data: {
           entries: [buildSeedToday().eveningExamination],
@@ -175,48 +208,54 @@ export const stoaApi = {
     }
   },
 
-  async getLibrary(params?: {
-    userId?: number;
-    category?: string;
-    q?: string;
-  }): Promise<ApiResult<LibraryResponseDto>> {
+  async getLibrary(
+    params?: {
+      category?: string;
+      q?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<ApiResult<LibraryResponseDto>> {
     const search = new URLSearchParams();
-    search.set("user_id", String(params?.userId ?? 1));
     if (params?.category && params.category !== "ALL") {
       search.set("category", params.category);
     }
     if (params?.q?.trim()) {
       search.set("q", params.q.trim());
     }
+    const qs = search.toString();
 
     try {
-      const data = await fetchJsonWithTimeout<LibraryResponseDto>(
-        `/api/library?${search.toString()}`
+      const data = await fetchPublicGetWithGuestRetry<LibraryResponseDto>(
+        `/api/library${qs ? `?${qs}` : ""}`,
+        signal
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedLibrary(params?.category, params?.q), source: "seed" };
     }
   },
 
-  async getWorkReader(slug: string, userId = 1): Promise<ApiResult<WorkReaderResponseDto>> {
+  async getWorkReader(slug: string): Promise<ApiResult<WorkReaderResponseDto>> {
     try {
-      const data = await fetchJsonWithTimeout<WorkReaderResponseDto>(
-        `/api/works/${encodeURIComponent(slug)}?user_id=${userId}`
+      const data = await fetchPublicGetWithGuestRetry<WorkReaderResponseDto>(
+        `/api/works/${encodeURIComponent(slug)}`
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedWorkReader(slug), source: "seed" };
     }
   },
 
   async getAnthologyReader(slug: string): Promise<ApiResult<AnthologyReaderResponseDto>> {
     try {
-      const data = await fetchJsonWithTimeout<AnthologyReaderResponseDto>(
+      const data = await fetchPublicGetWithGuestRetry<AnthologyReaderResponseDto>(
         `/api/anthologies/${encodeURIComponent(slug)}`
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedAnthologyReader(slug), source: "seed" };
     }
   },
@@ -225,12 +264,14 @@ export const stoaApi = {
     payload: UpdateReadingProgressRequest
   ): Promise<ApiResult<ReadingProgressDto>> {
     try {
+      const { userId: _ignored, ...body } = payload;
       const data = await fetchJsonWithTimeout<ReadingProgressDto>(`/api/library/progress`, {
         method: "PUT",
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       });
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       const work = SEED_WORKS.find((w) => w.id === payload.workId) ?? SEED_WORKS[0];
       const passage =
         SEED_PASSAGES.find((p) => p.id === payload.currentPassageId) ?? SEED_PASSAGES[0];
@@ -254,23 +295,27 @@ export const stoaApi = {
 
   async getRandomFragment(): Promise<ApiResult<PassageDetailDto>> {
     try {
-      const data = await fetchJsonWithTimeout<PassageDetailDto>(`/api/library/random-fragment`);
+      const data = await fetchPublicGetWithGuestRetry<PassageDetailDto>(
+        `/api/library/random-fragment`
+      );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       const random = SEED_PASSAGES[Math.floor(Math.random() * SEED_PASSAGES.length)];
       return { data: random, source: "seed" };
     }
   },
 
-  async getQuotes(params?: {
-    userId?: number;
-    philosopher?: string;
-    tag?: string;
-    mode?: string;
-    q?: string;
-  }): Promise<ApiResult<QuotesResponseDto>> {
+  async getQuotes(
+    params?: {
+      philosopher?: string;
+      tag?: string;
+      mode?: string;
+      q?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<ApiResult<QuotesResponseDto>> {
     const search = new URLSearchParams();
-    search.set("user_id", String(params?.userId ?? 1));
     if (params?.philosopher && params.philosopher !== "all") {
       search.set("philosopher", params.philosopher);
     }
@@ -283,31 +328,32 @@ export const stoaApi = {
     if (params?.q?.trim()) {
       search.set("q", params.q.trim());
     }
+    const qs = search.toString();
 
     try {
-      const data = await fetchJsonWithTimeout<QuotesResponseDto>(
-        `/api/quotes?${search.toString()}`
+      const data = await fetchPublicGetWithGuestRetry<QuotesResponseDto>(
+        `/api/quotes${qs ? `?${qs}` : ""}`,
+        signal
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedQuotes(params), source: "seed" };
     }
   },
 
-  async toggleQuoteBookmark(
-    quoteId: number,
-    userId = 1
-  ): Promise<ApiResult<BookmarkToggleResponseDto>> {
+  async toggleQuoteBookmark(quoteId: number): Promise<ApiResult<BookmarkToggleResponseDto>> {
     try {
       const data = await fetchJsonWithTimeout<BookmarkToggleResponseDto>(
         `/api/quotes/${quoteId}/bookmark`,
         {
           method: "POST",
-          body: JSON.stringify({ userId }),
+          body: JSON.stringify({}),
         }
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       const quote = SEED_QUOTES.find((q) => q.id === quoteId);
       const nextBookmarked = quote ? !quote.isBookmarked : true;
       const nextFavs = quote
@@ -328,51 +374,52 @@ export const stoaApi = {
     }
   },
 
-  async getFigures(params?: {
-    userId?: number;
-    era?: string;
-    q?: string;
-  }): Promise<ApiResult<FiguresResponseDto>> {
+  async getFigures(
+    params?: {
+      era?: string;
+      q?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<ApiResult<FiguresResponseDto>> {
     const search = new URLSearchParams();
-    search.set("user_id", String(params?.userId ?? 1));
     if (params?.era && params.era !== "ALL_ERAS") {
       search.set("era", params.era);
     }
     if (params?.q?.trim()) {
       search.set("q", params.q.trim());
     }
+    const qs = search.toString();
 
     try {
-      const data = await fetchJsonWithTimeout<FiguresResponseDto>(
-        `/api/figures?${search.toString()}`
+      const data = await fetchPublicGetWithGuestRetry<FiguresResponseDto>(
+        `/api/figures${qs ? `?${qs}` : ""}`,
+        signal
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedFigures(params?.era, params?.q), source: "seed" };
     }
   },
 
-  async getFigureDetail(
-    slug: string,
-    userId = 1
-  ): Promise<ApiResult<PhilosopherDetailResponseDto>> {
+  async getFigureDetail(slug: string): Promise<ApiResult<PhilosopherDetailResponseDto>> {
     try {
-      const data = await fetchJsonWithTimeout<PhilosopherDetailResponseDto>(
-        `/api/figures/${encodeURIComponent(slug)}?user_id=${userId}`
+      const data = await fetchPublicGetWithGuestRetry<PhilosopherDetailResponseDto>(
+        `/api/figures/${encodeURIComponent(slug)}`
       );
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedFigureDetail(slug), source: "seed" };
     }
   },
 
-  async getProfile(userId = 1): Promise<ApiResult<PractitionerProfileDto>> {
+  async getProfile(): Promise<ApiResult<PractitionerProfileDto>> {
     try {
-      const data = await fetchJsonWithTimeout<PractitionerProfileDto>(
-        `/api/profile?user_id=${userId}`
-      );
+      const data = await fetchPublicGetWithGuestRetry<PractitionerProfileDto>(`/api/profile`);
       return { data, source: "live" };
-    } catch {
+    } catch (err) {
+      if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedProfile(), source: "seed" };
     }
   },
@@ -387,7 +434,7 @@ export const stoaApi = {
       });
       return { data, source: "live" };
     } catch (err) {
-      if (err instanceof ApiHttpError) {
+      if (!isNetworkFailure(err)) {
         throw err;
       }
       const fallback = buildSeedProfile();
@@ -410,19 +457,27 @@ export const stoaApi = {
   },
 
   async register(payload: RegisterRequest): Promise<AuthResponseDto> {
-    const data = await fetchJsonWithTimeout<AuthResponseDto>(`/api/auth/register`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    const data = await fetchJsonWithTimeout<AuthResponseDto>(
+      `/api/auth/register`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      15_000
+    );
     setAuthToken(data.token);
     return data;
   },
 
   async login(payload: LoginRequest): Promise<AuthResponseDto> {
-    const data = await fetchJsonWithTimeout<AuthResponseDto>(`/api/auth/login`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
+    const data = await fetchJsonWithTimeout<AuthResponseDto>(
+      `/api/auth/login`,
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+      15_000
+    );
     setAuthToken(data.token);
     return data;
   },

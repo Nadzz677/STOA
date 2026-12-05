@@ -128,6 +128,9 @@ const png = Buffer.concat([
   chunk("IEND", Buffer.alloc(0)),
 ]);
 
-const outPath = path.resolve("c:\\Stoicism app\\apps\\mobile\\src-tauri\\app-icon.png");
+const outPath = path.resolve(
+  import.meta.dirname,
+  "../apps/mobile/src-tauri/app-icon.png"
+);
 fs.writeFileSync(outPath, png);
 console.log(`Generated ${outPath} (${png.length} bytes)`);

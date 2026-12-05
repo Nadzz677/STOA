@@ -94,6 +94,19 @@ pub struct UpsertQuoteRequest {
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct UpsertWorkRequest {
+    pub philosopher_id: u64,
+    pub slug: String,
+    pub title: String,
+    pub work_type_badge: String,
+    pub synopsis: String,
+    pub category: String,
+    pub cover_theme: String,
+    pub is_canonical: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UpsertPassageRequest {
     pub work_id: u64,
     pub section_ref: String,

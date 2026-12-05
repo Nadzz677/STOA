@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n            UPDATE users\n            SET email = ?,\n                password_hash = ?,\n                role = 'ADMIN',\n                display_name = ?\n            WHERE id = ?\n            ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "f6ce2ac299b831e7962eee4166e16cfa72283d36a5ce190248596836f7898934"
+}

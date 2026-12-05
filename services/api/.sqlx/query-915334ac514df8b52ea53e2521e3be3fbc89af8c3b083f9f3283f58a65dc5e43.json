@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        UPDATE anthologies\n        SET slug = ?,\n            title = ?,\n            subtitle_meta = ?,\n            description = ?,\n            icon_key = ?,\n            curated_count = ?,\n            sort_order = ?\n        WHERE id = ?\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "915334ac514df8b52ea53e2521e3be3fbc89af8c3b083f9f3283f58a65dc5e43"
+}

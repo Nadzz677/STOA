@@ -1,5 +1,5 @@
 import React from "react";
-import { ArrowRight, BookOpen, ScrollText, Search } from "lucide-react";
+import { ArrowRight, BookOpen, Quote, ScrollText, Search } from "lucide-react";
 import type { FiguresResponseDto } from "../types/api";
 import { ClassicalBustAvatar } from "../components/ClassicalArtwork";
 
@@ -31,6 +31,20 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
   onOpenProfile,
   onReadCanon,
 }) => {
+  const searchLower = searchQuery.trim().toLowerCase();
+  const spotlightMatchesEra =
+    selectedEra === "ALL_ERAS" ||
+    data.spotlightSage?.era.toUpperCase() === selectedEra.toUpperCase();
+  const spotlightMatchesSearch =
+    !searchLower ||
+    Boolean(
+      data.spotlightSage &&
+        (data.spotlightSage.name.toLowerCase().includes(searchLower) ||
+          data.spotlightSage.coreFocus.toLowerCase().includes(searchLower) ||
+          (data.spotlightSage.masterpieceTitle ?? "").toLowerCase().includes(searchLower))
+    );
+  const showSpotlight = Boolean(data.spotlightSage && spotlightMatchesEra && spotlightMatchesSearch);
+
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -83,7 +97,7 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
       </section>
 
       {/* Spotlight Sage Hero Card */}
-      {data.spotlightSage && (
+      {showSpotlight && data.spotlightSage && (
         <section className="rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
           <div className="flex items-start gap-3.5">
             <ClassicalBustAvatar className="h-16 w-16 shrink-0 rounded-2xl border border-stone-border" />
@@ -107,8 +121,9 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
 
           {data.spotlightSage.spotlightQuote && (
             <div className="mt-4 rounded-xl bg-stone-recessed/70 p-4">
-              <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
-                99 MEDITATIONS
+              <div className="flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+                <Quote className="h-3 w-3" />
+                {data.spotlightSage.masterpieceTitle ?? "GUIDING MAXIM"}
               </div>
               <p className="mt-1 font-serif text-[16px] leading-snug italic text-ink">
                 “{data.spotlightSage.spotlightQuote}”
@@ -225,8 +240,9 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
               )}
 
               <div className="mt-3.5 flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-ink-muted">
-                  99 {master.quotesDisplayCount} Quotes
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
+                  <Quote className="h-3 w-3 text-bronze" />
+                  {master.quotesDisplayCount} Quotes
                 </span>
                 <div className="flex gap-2">
                   <button
@@ -247,6 +263,12 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
               </div>
             </article>
           ))}
+
+          {data.masters.length === 0 && !showSpotlight && (
+            <div className="rounded-2xl border border-stone-border bg-surface p-6 text-center text-sm text-ink-muted">
+              No Stoic philosophers matched the selected era or search query.
+            </div>
+          )}
         </div>
       </section>
 

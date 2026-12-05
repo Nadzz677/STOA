@@ -61,22 +61,43 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
     setReflectionNote(data.eveningExamination.generalReflection ?? "");
   }, [data.eveningExamination]);
 
+  useEffect(() => {
+    setHistoryEntries([]);
+    setHistoryOpen(false);
+    setJournalStatus(null);
+  }, [data.user.id]);
+
   const handleCopyAxiom = async () => {
     const text = `“${data.axiomOfTheDay.body}” — ${data.axiomOfTheDay.philosopherName} (${data.axiomOfTheDay.citation})`;
+    let copied = false;
     try {
       await navigator.clipboard.writeText(text);
+      copied = true;
     } catch {
-      // Clipboard may be restricted in non-HTTPS contexts
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
     }
-    setCopiedAxiom(true);
-    window.setTimeout(() => setCopiedAxiom(false), 1800);
+    if (copied) {
+      setCopiedAxiom(true);
+      window.setTimeout(() => setCopiedAxiom(false), 1800);
+    }
   };
 
   const handleSaveJournal = async () => {
     setSavingJournal(true);
     try {
       const result = await onSaveExamination({
-        userId: data.user.id,
         routineType: "EVENING",
         controlledReactions: reactions,
         controlledIntentions: intentions,
@@ -90,9 +111,12 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
           : "Evening Examination saved to journal"
       );
       if (historyOpen) {
-        const hist = await stoaApi.getJournalHistory(data.user.id);
+        const hist = await stoaApi.getJournalHistory();
         setHistoryEntries(hist.data.entries);
       }
+      window.setTimeout(() => setJournalStatus(null), 3200);
+    } catch {
+      setJournalStatus("Sign in inside Profile to sync examinations");
       window.setTimeout(() => setJournalStatus(null), 3200);
     } finally {
       setSavingJournal(false);
@@ -105,7 +129,7 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
     if (next) {
       setHistoryLoading(true);
       try {
-        const res = await stoaApi.getJournalHistory(data.user.id);
+        const res = await stoaApi.getJournalHistory();
         setHistoryEntries(res.data.entries);
       } finally {
         setHistoryLoading(false);

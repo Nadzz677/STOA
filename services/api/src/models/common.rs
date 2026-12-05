@@ -28,6 +28,7 @@ pub struct TagDto {
 pub struct QuoteDto {
     pub id: u64,
     pub philosopher_id: u64,
+    pub work_id: Option<u64>,
     pub philosopher_slug: String,
     pub philosopher_name: String,
     pub philosopher_short_name: String,
@@ -57,6 +58,8 @@ pub struct PassageDetailDto {
     pub estimated_read_minutes: u16,
     pub audio_duration_seconds: Option<u32>,
     pub category: String,
+    pub sequence_order: u32,
+    pub is_daily_discourse: bool,
 }
 
 pub async fn fetch_user_header(db: &MySqlPool, user_id: u64) -> Result<UserHeaderDto, AppError> {

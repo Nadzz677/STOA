@@ -6,6 +6,7 @@ import {
   Clock,
   HeartHandshake,
   Scale,
+  ScrollText,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -29,6 +30,7 @@ const ANTHOLOGY_ICONS: Record<string, React.ComponentType<{ className?: string }
   "heart-hand": HeartHandshake,
   sun: Sun,
   scale: Scale,
+  scroll: ScrollText,
 };
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
@@ -201,13 +203,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onSelectCategory("ALL")}
+            onClick={() => {
+              onSelectCategory("ALL");
+              onChangeSearch("");
+            }}
             className="text-[10px] font-bold tracking-[0.1em] text-bronze uppercase"
           >
             SEE ALL
           </button>
         </div>
 
+        {data.canonicalWorks.length === 0 ? (
+          <div className="rounded-2xl border border-stone-border bg-surface p-6 text-center text-sm text-ink-muted">
+            No canonical works matched the selected theme or search query.
+          </div>
+        ) : (
         <div className="grid grid-cols-2 gap-3">
           {data.canonicalWorks.map((work) => (
             <article
@@ -243,6 +253,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             </article>
           ))}
         </div>
+        )}
       </section>
 
       {/* Thematic Anthologies */}
@@ -258,7 +269,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </div>
 
         <div className="space-y-2.5">
-          {data.anthologies.map((anthology) => {
+          {data.anthologies.length === 0 ? (
+            <div className="rounded-2xl border border-stone-border bg-surface p-5 text-center text-sm text-ink-muted">
+              No anthologies matched your search query.
+            </div>
+          ) : (
+            data.anthologies.map((anthology) => {
             const Icon = ANTHOLOGY_ICONS[anthology.iconKey] ?? Sparkles;
             return (
               <button
@@ -279,7 +295,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 <ChevronRight className="h-4 w-4 shrink-0 text-ink-muted" />
               </button>
             );
-          })}
+          })
+          )}
         </div>
       </section>
 

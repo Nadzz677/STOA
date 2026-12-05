@@ -7,6 +7,21 @@ export type AdminSection =
   | "anthologies"
   | "tags";
 
+export interface AdminAuthUser {
+  id: number;
+  username: string;
+  email: string | null;
+  role: string;
+  displayName: string;
+}
+
+export interface AdminAuthLoginResponse {
+  token: string;
+  profile: {
+    user: AdminAuthUser;
+  };
+}
+
 export interface AdminMetricsDto {
   scheduledDaysAhead: number;
   nextEmptyDate: string;
@@ -95,13 +110,15 @@ export interface PassageDetailDto {
   excerpt: string;
   bodyText: string;
   estimatedReadMinutes: number;
-  audioDurationSeconds: number | null;
   category: string;
+  sequenceOrder: number;
+  isDailyDiscourse: boolean;
 }
 
 export interface QuoteDto {
   id: number;
   philosopherId: number;
+  workId: number | null;
   philosopherSlug: string;
   philosopherName: string;
   philosopherShortName: string;
@@ -110,10 +127,8 @@ export interface QuoteDto {
   body: string;
   virtue: string;
   virtueGreek: string;
-  audioDurationSeconds: number | null;
   favoritesCount: number;
   isEditorsAxiom: boolean;
-  isBookmarked: boolean;
   tags: TagDto[];
 }
 
@@ -125,6 +140,7 @@ export interface AnthologyCardDto {
   description: string | null;
   iconKey: string;
   curatedCount: number;
+  sortOrder: number;
 }
 
 export interface AdminDashboardResponseDto {
@@ -151,6 +167,17 @@ export interface UpsertCurationRequest {
   discourseBody: string;
   estimatedReadMinutes: number;
   status: string;
+}
+
+export interface UpsertWorkRequest {
+  philosopherId: number;
+  slug: string;
+  title: string;
+  workTypeBadge: string;
+  synopsis: string;
+  category: string;
+  coverTheme: string;
+  isCanonical: boolean;
 }
 
 export interface UpsertQuoteRequest {

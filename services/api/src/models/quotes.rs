@@ -20,10 +20,10 @@ pub struct QuotesResponseDto {
     pub quotes: Vec<QuoteDto>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BookmarkToggleRequest {
-    pub user_id: Option<u64>,
+    pub _reserved: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -1,10 +1,9 @@
 import React from "react";
-import type { DataSource, UserHeaderDto } from "../types/api";
+import type { UserHeaderDto } from "../types/api";
 import { ClassicalBustAvatar } from "./ClassicalArtwork";
 
 interface HeaderBarProps {
   user: UserHeaderDto;
-  source: DataSource;
   onOpenProfile: () => void;
 }
 
@@ -12,7 +11,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({ user, onOpenProfile }) => 
   return (
     <header className="sticky top-0 z-30 border-b border-stone-border bg-parchment/95 px-4 pt-[max(env(safe-area-inset-top),2.25rem)] pb-3 backdrop-blur-sm sm:pt-3">
       <div className="mx-auto flex max-w-md items-center justify-between">
-        <div className="w-24" aria-hidden="true" />
+        <div className="w-28" aria-hidden="true" />
 
         <div className="text-center font-serif text-[22px] font-medium tracking-[0.14em] text-ink">
           STOA

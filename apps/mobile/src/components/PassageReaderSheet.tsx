@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, BookOpen, Check, Clock, Type, X } from "lucide-react";
 import type { PassageDetailDto, ReaderSession } from "../types/api";
 
@@ -23,6 +23,7 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
 }) => {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [fontScale, setFontScale] = useState(1);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (session) {
@@ -32,6 +33,19 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
     }
   }, [session]);
 
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [currentIndex, session]);
+
+  useEffect(() => {
+    if (!session) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [session, onClose]);
+
   if (!session || session.passages.length === 0) return null;
 
   const total = session.passages.length;
@@ -40,12 +54,12 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
   const isFirst = currentIndex === 0;
   const isLast = currentIndex === total - 1;
 
-  const goToIndex = (nextIdx: number, completed = false) => {
+  const goToIndex = (nextIdx: number) => {
     const clamped = Math.min(Math.max(nextIdx, 0), total - 1);
     setCurrentIndex(clamped);
     const targetPassage = session.passages[clamped];
     if (session.workId && targetPassage && onProgressChange) {
-      onProgressChange(session.workId, targetPassage, clamped, total, completed);
+      onProgressChange(session.workId, targetPassage, clamped, total, false);
     }
   };
 
@@ -58,6 +72,9 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
@@ -129,9 +146,9 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
         </div>
 
         {/* Scrollable Passage Body */}
-        <div className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
+        <div ref={bodyRef} className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
           <div className={`space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}>
-            {passage.bodyText.split("\n\n").map((para, index) => (
+            {passage.bodyText.split(/\r?\n\r?\n/).map((para, index) => (
               <p key={index}>{para}</p>
             ))}
           </div>

@@ -15,7 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { stoaApi } from "../lib/api";
-import { sendRoutineReminderTest } from "../lib/notifications";
+import { scheduleDailyReminders, sendRoutineReminderTest } from "../lib/notifications";
 import type {
   AuthResponseDto,
   PractitionerProfileDto,
@@ -26,6 +26,7 @@ import { ClassicalBustAvatar } from "./ClassicalArtwork";
 interface ProfileSheetProps {
   open: boolean;
   profile: PractitionerProfileDto | null;
+  initialTab?: "overview" | "preferences" | "account";
   onClose: () => void;
   onUpdateProfile: (payload: UpdateProfileRequest) => Promise<PractitionerProfileDto>;
   onAuthSuccess: (auth: AuthResponseDto) => void;
@@ -34,15 +35,23 @@ interface ProfileSheetProps {
 
 const VIRTUES = ["WISDOM", "COURAGE", "JUSTICE", "TEMPERANCE"] as const;
 
+function toLocalIsoDate(d: Date): string {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   open,
   profile,
+  initialTab = "overview",
   onClose,
   onUpdateProfile,
   onAuthSuccess,
   onLogout,
 }) => {
-  const [tab, setTab] = useState<"overview" | "preferences" | "account">("overview");
+  const [tab, setTab] = useState<"overview" | "preferences" | "account">(initialTab);
 
   // Preferences state
   const [displayName, setDisplayName] = useState("");
@@ -62,7 +71,27 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
   const [regDisplayName, setRegDisplayName] = useState("");
   const [password, setPassword] = useState("");
   const [authBusy, setAuthBusy] = useState(false);
+  const [logoutBusy, setLogoutBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+    } else {
+      setPassword("");
+      setAuthError(null);
+      setPrefError(null);
+    }
+  }, [open, initialTab]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose]);
 
   useEffect(() => {
     if (profile) {
@@ -79,7 +108,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
     for (let i = 13; i >= 0; i -= 1) {
       const d = new Date();
       d.setDate(d.getDate() - i);
-      const iso = d.toISOString().slice(0, 10);
+      const iso = toLocalIsoDate(d);
       days.push({
         date: iso,
         label: String(d.getDate()),
@@ -95,18 +124,28 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
 
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (user.isGuest) {
+      setPrefError("Sign in under the Account tab to save personalized preferences.");
+      return;
+    }
+    const cleanName = displayName.trim();
+    if (!cleanName) {
+      setPrefError("Display name cannot be empty.");
+      return;
+    }
     setPrefSaving(true);
     setPrefError(null);
     setPrefStatus(null);
     try {
       await onUpdateProfile({
-        displayName: displayName.trim(),
+        displayName: cleanName,
         morningReminderTime: morningTime,
         eveningReminderTime: eveningTime,
         preferredVirtue,
       });
-      setPrefStatus("Preferences saved");
-      window.setTimeout(() => setPrefStatus(null), 2200);
+      await scheduleDailyReminders(morningTime, eveningTime, preferredVirtue);
+      setPrefStatus("Preferences & routine reminders saved");
+      window.setTimeout(() => setPrefStatus(null), 2400);
     } catch (err) {
       setPrefError(err instanceof Error ? err.message : "Failed to save preferences");
     } finally {
@@ -145,6 +184,9 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
 
   return (
     <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
@@ -444,11 +486,19 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
 
                   <button
                     type="button"
-                    onClick={onLogout}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-border bg-parchment py-3 text-sm font-semibold text-ink transition hover:border-bronze"
+                    disabled={logoutBusy}
+                    onClick={async () => {
+                      setLogoutBusy(true);
+                      try {
+                        await onLogout();
+                      } finally {
+                        setLogoutBusy(false);
+                      }
+                    }}
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-border bg-parchment py-3 text-sm font-semibold text-ink transition hover:border-bronze disabled:opacity-60"
                   >
                     <LogOut className="h-4 w-4" />
-                    Sign Out to Local Practitioner
+                    {logoutBusy ? "Signing out..." : "Sign Out to Local Practitioner"}
                   </button>
                 </div>
               ) : (
@@ -458,6 +508,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                       type="button"
                       onClick={() => {
                         setAuthMode("login");
+                        setPassword("");
                         setAuthError(null);
                       }}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold ${
@@ -473,6 +524,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                       type="button"
                       onClick={() => {
                         setAuthMode("register");
+                        setPassword("");
                         setAuthError(null);
                       }}
                       className={`flex flex-1 items-center justify-center gap-1.5 rounded-xl border py-2 text-xs font-semibold ${
@@ -495,6 +547,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                         <input
                           type="text"
                           required
+                          autoComplete="username"
                           value={identifier}
                           onChange={(e) => setIdentifier(e.target.value)}
                           placeholder="seneca or seneca@stoa.app"
@@ -510,6 +563,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                           <input
                             type="text"
                             required
+                            autoComplete="name"
                             value={regDisplayName}
                             onChange={(e) => setRegDisplayName(e.target.value)}
                             placeholder="Lucius Annaeus"
@@ -524,6 +578,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                             <input
                               type="text"
                               required
+                              autoComplete="username"
                               value={username}
                               onChange={(e) => setUsername(e.target.value)}
                               placeholder="lucius_stoa"
@@ -537,6 +592,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                             <input
                               type="email"
                               required
+                              autoComplete="email"
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
                               placeholder="you@stoa.app"
@@ -554,10 +610,12 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                       <input
                         type="password"
                         required
-                        minLength={6}
+                        minLength={8}
+                        maxLength={128}
+                        autoComplete={authMode === "login" ? "current-password" : "new-password"}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        placeholder="At least 6 characters"
+                        placeholder="At least 8 characters"
                         className="mt-1 w-full rounded-xl border border-stone-border bg-surface px-3.5 py-2.5 text-sm text-ink focus:border-bronze focus:outline-none"
                       />
                     </div>

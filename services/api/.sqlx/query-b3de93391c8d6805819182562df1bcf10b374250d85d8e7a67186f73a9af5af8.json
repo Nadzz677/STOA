@@ -1,0 +1,12 @@
+{
+  "db_name": "MySQL",
+  "query": "\n        INSERT INTO works (\n            philosopher_id, slug, title, work_type_badge,\n            synopsis, category, cover_theme, total_passages, is_canonical\n        )\n        VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)\n        ",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 8
+    },
+    "nullable": []
+  },
+  "hash": "b3de93391c8d6805819182562df1bcf10b374250d85d8e7a67186f73a9af5af8"
+}

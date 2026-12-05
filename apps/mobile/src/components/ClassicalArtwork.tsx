@@ -1,6 +1,6 @@
 import React from "react";
 
-export const ClassicalBustAvatar: React.FC<{ initials?: string; className?: string }> = ({
+export const ClassicalBustAvatar: React.FC<{ className?: string }> = ({
   className = "h-9 w-9",
 }) => (
   <svg
