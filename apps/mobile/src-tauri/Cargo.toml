@@ -1,6 +1,6 @@
 [package]
 name = "stoa-mobile"
-version = "1.0.0"
+version = "1.0.1"
 description = "STOA — Stoic Philosophy Daily Companion"
 authors = ["STOA"]
 edition = "2021"

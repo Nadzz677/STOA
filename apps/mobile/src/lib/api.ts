@@ -38,6 +38,9 @@ import {
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "");
   if (configured) return configured;
+  if (import.meta.env.PROD) {
+    return "https://stoa-api-3prx.onrender.com";
+  }
   return "http://localhost:8080";
 }
 
@@ -90,10 +93,19 @@ function isNetworkFailure(err: unknown): boolean {
 async function fetchJsonWithTimeout<T>(
   path: string,
   init?: RequestInit & { skipAuth?: boolean },
-  timeoutMs = 35000
+  timeoutMs = 60000
 ): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  const callerSignal = init?.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) {
+      controller.abort();
+    } else {
+      callerSignal.addEventListener("abort", onCallerAbort, { once: true });
+    }
+  }
   const token = init?.skipAuth ? null : getAuthToken();
 
   try {
@@ -105,7 +117,7 @@ async function fetchJsonWithTimeout<T>(
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...init?.headers,
       },
-      signal: init?.signal ?? controller.signal,
+      signal: controller.signal,
     });
     if (!response.ok) {
       if (response.status === 401 && token && !path.startsWith("/api/auth/")) {
@@ -129,6 +141,9 @@ async function fetchJsonWithTimeout<T>(
     return (await response.json()) as T;
   } finally {
     window.clearTimeout(timer);
+    if (callerSignal) {
+      callerSignal.removeEventListener("abort", onCallerAbort);
+    }
   }
 }
 

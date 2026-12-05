@@ -44,6 +44,9 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
 export function App() {
   const [activeTab, setActiveTab] = useState<TabKey>("today");
   const [authVersion, setAuthVersion] = useState(0);
+  const [syncNonce, setSyncNonce] = useState(0);
+  const [dataSource, setDataSource] = useState<"connecting" | "live" | "seed">("connecting");
+  const autoRetriedRef = useRef(false);
 
   const [todayData, setTodayData] = useState<TodayResponseDto>(() => buildSeedToday());
   const [libraryData, setLibraryData] = useState<LibraryResponseDto>(() => buildSeedLibrary());
@@ -133,18 +136,41 @@ export function App() {
     window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
   };
 
+  const recordSource = useCallback((source: "live" | "seed") => {
+    setDataSource((prev) => {
+      if (source === "live") return "live";
+      return prev === "live" ? "live" : "seed";
+    });
+  }, []);
+
+  useEffect(() => {
+    if (dataSource !== "seed" || autoRetriedRef.current) return;
+    autoRetriedRef.current = true;
+    const timer = window.setTimeout(() => {
+      setDataSource("connecting");
+      setSyncNonce((n) => n + 1);
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [dataSource]);
+
+  const handleManualSync = () => {
+    setDataSource("connecting");
+    setSyncNonce((n) => n + 1);
+  };
+
   useEffect(() => {
     const controller = new AbortController();
     stoaApi
       .getToday(controller.signal)
       .then((res) => {
         setTodayData(res.data);
+        recordSource(res.source);
       })
       .catch(() => {
         // Ignore aborts
       });
     return () => controller.abort();
-  }, [authVersion]);
+  }, [authVersion, syncNonce, recordSource]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -152,12 +178,13 @@ export function App() {
       .getLibrary({ category: libraryCategory, q: debouncedLibraryQuery }, controller.signal)
       .then((res) => {
         setLibraryData(res.data);
+        recordSource(res.source);
       })
       .catch(() => {
         // Ignore aborts
       });
     return () => controller.abort();
-  }, [libraryCategory, debouncedLibraryQuery, authVersion]);
+  }, [libraryCategory, debouncedLibraryQuery, authVersion, syncNonce, recordSource]);
 
   const reloadQuotes = useCallback(
     (signal?: AbortSignal) => {
@@ -173,9 +200,10 @@ export function App() {
         )
         .then((res) => {
           setQuotesData(res.data);
+          recordSource(res.source);
         });
     },
-    [quotesPhilosopher, quotesTag, quotesSavedOnly, debouncedQuotesQuery]
+    [quotesPhilosopher, quotesTag, quotesSavedOnly, debouncedQuotesQuery, recordSource]
   );
 
   useEffect(() => {
@@ -184,7 +212,7 @@ export function App() {
       // Ignore aborts
     });
     return () => controller.abort();
-  }, [reloadQuotes, authVersion]);
+  }, [reloadQuotes, authVersion, syncNonce]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -192,12 +220,13 @@ export function App() {
       .getFigures({ era: figuresEra, q: debouncedFiguresQuery }, controller.signal)
       .then((res) => {
         setFiguresData(res.data);
+        recordSource(res.source);
       })
       .catch(() => {
         // Ignore aborts
       });
     return () => controller.abort();
-  }, [figuresEra, debouncedFiguresQuery, authVersion]);
+  }, [figuresEra, debouncedFiguresQuery, authVersion, syncNonce, recordSource]);
 
   const openAuthPrompt = async () => {
     setProfileInitialTab("account");
@@ -410,6 +439,31 @@ export function App() {
   return (
     <div className="min-h-screen bg-parchment text-ink">
       <HeaderBar user={todayData.user} onOpenProfile={handleOpenProfileSheet} />
+
+      {dataSource !== "live" && (
+        <div
+          className={`mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-2 text-[11px] font-medium ${
+            dataSource === "connecting"
+              ? "bg-parchment-deep/60 text-ink-muted"
+              : "bg-amber-50 text-amber-900 border-b border-amber-200/70"
+          }`}
+        >
+          <span>
+            {dataSource === "connecting"
+              ? "Syncing full Stoic Archive from STOA Cloud..."
+              : "Offline archive shown · Tap to sync live database"}
+          </span>
+          {dataSource === "seed" && (
+            <button
+              type="button"
+              onClick={handleManualSync}
+              className="shrink-0 rounded-full border border-amber-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-amber-900 active:scale-95"
+            >
+              Sync Now
+            </button>
+          )}
+        </div>
+      )}
 
       <main className="mx-auto max-w-md px-4 pt-5 pb-28">
         {activeTab === "today" && (
