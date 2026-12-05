@@ -90,7 +90,7 @@ function isNetworkFailure(err: unknown): boolean {
 async function fetchJsonWithTimeout<T>(
   path: string,
   init?: RequestInit & { skipAuth?: boolean },
-  timeoutMs = 8000
+  timeoutMs = 35000
 ): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
