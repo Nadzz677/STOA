@@ -84,12 +84,8 @@ export function App() {
   const loadAll = useCallback(async () => {
     setHealthStatus("connecting");
     try {
-      const [health, overview] = await Promise.all([
-        adminApi.checkHealth(),
-        adminApi.getOverview(),
-      ]);
-      setHealthStatus(health.dbConnected ? "connected" : "offline");
-      if (health.version) setApiVersion(health.version);
+      const overview = await adminApi.getOverview();
+      setHealthStatus("connected");
       setData(overview);
       setErrorBanner(null);
       setSelectedCurationId((prev) => {
@@ -97,6 +93,15 @@ export function App() {
         if (prev !== null && overview.curations.some((c) => c.id === prev)) return prev;
         return overview.curations[0]?.id ?? null;
       });
+      // Optional non-blocking version check (some adblockers block cross-origin /health)
+      adminApi
+        .checkHealth()
+        .then((health) => {
+          if (health.version) setApiVersion(health.version);
+        })
+        .catch(() => {
+          // Overview already proved the API and database are online
+        });
     } catch (err) {
       if (err instanceof AdminAuthError) {
         setAuthUser(null);
