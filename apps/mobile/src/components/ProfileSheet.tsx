@@ -259,7 +259,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                       {user.stoicStateBadge}
                     </span>
                     <span className="text-[10px] font-semibold tracking-[0.06em] text-ink-muted uppercase">
-                      {user.isGuest ? "LOCAL PRACTITIONER" : "CLOUD SYNCED"}
+                      {user.isGuest ? "CURATOR PREVIEW" : "CLOUD SYNCED"}
                     </span>
                   </div>
                   <h2 className="mt-1 truncate font-serif text-2xl leading-tight font-medium text-ink">
@@ -334,18 +334,23 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                 </span>
               </div>
 
-              <div className="mt-3 grid grid-cols-4 gap-1.5">
+              <div className="mt-3 grid grid-cols-2 gap-2">
                 {rankProgress.milestones.map((m) => (
                   <div
                     key={m.name}
-                    className={`rounded-xl border p-2 text-center ${
+                    className={`flex items-center justify-between rounded-xl border px-3 py-2 text-left ${
                       m.reached
                         ? "border-bronze/40 bg-terracotta-wash/70 text-ink"
                         : "border-stone-border bg-parchment text-ink-muted"
                     }`}
                   >
-                    <div className="text-[10px] font-bold">{m.name}</div>
-                    <div className="mt-0.5 text-[9px] font-medium">Day {m.minDays}+</div>
+                    <div>
+                      <div className="text-[11px] font-bold">{m.name}</div>
+                      <div className="mt-0.5 text-[10px] font-medium">Day {m.minDays}+</div>
+                    </div>
+                    {m.reached && (
+                      <Check className="h-3.5 w-3.5 shrink-0 text-bronze" />
+                    )}
                   </div>
                 ))}
               </div>
@@ -603,7 +608,7 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
                   className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-border bg-parchment py-3 text-sm font-semibold text-ink transition hover:border-bronze disabled:opacity-60"
                 >
                   <LogOut className="h-4 w-4" />
-                  {logoutBusy ? "Signing out..." : "Sign Out to Local Practitioner"}
+                  {logoutBusy ? "Signing out..." : "Sign Out"}
                 </button>
               </div>
             ) : (

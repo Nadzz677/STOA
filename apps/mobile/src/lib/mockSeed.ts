@@ -17,9 +17,9 @@ import type {
 export const SEED_USER: UserHeaderDto = {
   id: 1,
   displayName: "Aurelian Practitioner",
-  stoicStateBadge: "Ataraxia",
-  currentStreakDays: 42,
-  longestStreakDays: 42,
+  stoicStateBadge: "Novice",
+  currentStreakDays: 0,
+  longestStreakDays: 0,
   avatarUrl: null,
 };
 
@@ -931,14 +931,18 @@ export function buildSeedProfile(): PractitionerProfileDto {
     },
     recentActivityDates: [todayStr],
     rankProgress: {
-      currentRank: "Ataraxia",
-      nextRank: "Apatheia",
-      daysToNextRank: Math.max(0, 50 - SEED_USER.currentStreakDays),
+      currentRank: "Novice",
+      nextRank: "Disciple",
+      daysToNextRank: Math.max(0, 3 - SEED_USER.currentStreakDays),
       milestones: [
-        { name: "Prokopton", minDays: 1, reached: true },
-        { name: "Ataraxia", minDays: 14, reached: true },
-        { name: "Apatheia", minDays: 50, reached: false },
-        { name: "Eudaimonia", minDays: 100, reached: false },
+        { name: "Novice", minDays: 0, reached: true },
+        { name: "Disciple", minDays: 3, reached: false },
+        { name: "Prokopton", minDays: 7, reached: false },
+        { name: "Enkrateia", minDays: 14, reached: false },
+        { name: "Ataraxia", minDays: 30, reached: false },
+        { name: "Apatheia", minDays: 60, reached: false },
+        { name: "Sophos", minDays: 100, reached: false },
+        { name: "Eudaimonia", minDays: 180, reached: false },
       ],
     },
   };

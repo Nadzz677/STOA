@@ -1,41 +1,39 @@
 import React, { useEffect, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Check, Clock, Type, X } from "lucide-react";
+import { ArrowLeft, BookOpen, CheckCircle2, Type } from "lucide-react";
 import type { PassageDetailDto, ReaderSession } from "../types/api";
 
 interface PassageReaderSheetProps {
   session: ReaderSession | null;
+  previewMode?: boolean;
   onClose: () => void;
-  onProgressChange?: (
+  onMarkComplete?: (
     workId: number,
-    passage: PassageDetailDto,
-    index: number,
-    total: number,
-    completed: boolean
-  ) => void;
+    lastPassage: PassageDetailDto,
+    total: number
+  ) => Promise<void>;
 }
 
 const FONT_SIZES = ["text-[15px]", "text-[17px]", "text-[19px]"] as const;
 
 export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
   session,
+  previewMode = false,
   onClose,
-  onProgressChange,
+  onMarkComplete,
 }) => {
-  const [currentIndex, setCurrentIndex] = useState(0);
   const [fontScale, setFontScale] = useState(1);
-  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const [markingComplete, setMarkingComplete] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const [markError, setMarkError] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (session) {
-      setCurrentIndex(
-        Math.min(Math.max(session.initialIndex, 0), Math.max(session.passages.length - 1, 0))
-      );
+    setCompleted(Boolean(session?.isCompleted));
+    setMarkError(null);
+    if (session && scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
     }
   }, [session]);
-
-  useEffect(() => {
-    bodyRef.current?.scrollTo({ top: 0 });
-  }, [currentIndex, session]);
 
   useEffect(() => {
     if (!session) return;
@@ -49,156 +47,172 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
   if (!session || session.passages.length === 0) return null;
 
   const total = session.passages.length;
-  const passage = session.passages[currentIndex] ?? session.passages[0];
-  const progressPct = Math.round(((currentIndex + 1) / total) * 100);
-  const isFirst = currentIndex === 0;
-  const isLast = currentIndex === total - 1;
+  const lastPassage = session.passages[total - 1] ?? session.passages[0];
+  const targetWorkId = session.workId ?? lastPassage.workId;
 
-  const goToIndex = (nextIdx: number) => {
-    const clamped = Math.min(Math.max(nextIdx, 0), total - 1);
-    setCurrentIndex(clamped);
-    const targetPassage = session.passages[clamped];
-    if (session.workId && targetPassage && onProgressChange) {
-      onProgressChange(session.workId, targetPassage, clamped, total, false);
+  const handleMarkComplete = async () => {
+    if (!targetWorkId || !onMarkComplete || markingComplete) return;
+    setMarkingComplete(true);
+    setMarkError(null);
+    try {
+      await onMarkComplete(targetWorkId, lastPassage, total);
+      setCompleted(true);
+    } catch (err) {
+      setMarkError(err instanceof Error ? err.message : "Could not record completion");
+    } finally {
+      setMarkingComplete(false);
     }
-  };
-
-  const handleFinish = () => {
-    if (session.workId && onProgressChange) {
-      onProgressChange(session.workId, passage, currentIndex, total, isLast);
-    }
-    onClose();
   };
 
   return (
     <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-end justify-center bg-ink/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
+      ref={scrollContainerRef}
+      className={`fixed right-0 bottom-0 left-0 z-40 overflow-y-auto overscroll-contain bg-parchment text-ink ${
+        previewMode ? "top-12" : "top-0"
+      }`}
       role="dialog"
       aria-modal="true"
       aria-labelledby="reader-title"
     >
-      <div className="flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-stone-border bg-parchment shadow-2xl sm:rounded-3xl">
-        {/* Top Bar */}
-        <div className="border-b border-stone-border bg-parchment px-6 pt-5 pb-4">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
+      {/* Full-Screen Sticky Header */}
+      <header
+        className={`sticky top-0 z-20 border-b border-stone-border bg-parchment/95 px-4 pb-3 backdrop-blur-sm ${
+          previewMode ? "pt-3" : "pt-[max(env(safe-area-inset-top),2.25rem)] sm:pt-3"
+        }`}
+      >
+        <div className="mx-auto flex max-w-md items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-xl border border-stone-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-bronze hover:text-ink"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </button>
+
+          <span className="truncate font-serif text-base font-medium text-ink">
+            {session.collectionTitle}
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setFontScale((prev) => (prev + 1) % FONT_SIZES.length)}
+            aria-label="Toggle reading text size"
+            title="Adjust text size"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-stone-border bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink-secondary transition hover:border-bronze hover:text-ink"
+          >
+            <Type className="h-3.5 w-3.5" />
+            {fontScale === 0 ? "S" : fontScale === 1 ? "M" : "L"}
+          </button>
+        </div>
+      </header>
+
+      {/* Full-Page Continuous Work Body */}
+      <main className="mx-auto max-w-md px-5 pt-6 pb-16">
+        {/* Work Hero Header */}
+        <div className="border-b border-stone-border pb-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+              {session.subtitle || lastPassage.philosopherName}
+            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-0.5 text-[10px] font-semibold text-ink-secondary">
+                <BookOpen className="h-3 w-3 text-bronze" />
+                {total === 1 ? "Canonical Passage" : `${total} Passages`}
+              </span>
+              {completed && (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Completed
+                </span>
+              )}
+            </div>
+          </div>
+
+          <h1 id="reader-title" className="mt-2 font-serif text-[28px] leading-tight font-medium text-ink">
+            {session.collectionTitle}
+          </h1>
+        </div>
+
+        {/* Continuous Whole-Work Passages */}
+        <div className="mt-6 space-y-8">
+          {session.passages.map((passage, idx) => (
+            <article
+              key={passage.id}
+              className={idx > 0 ? "border-t border-stone-border/75 pt-7" : ""}
+            >
               <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
-                {session.collectionTitle}
-                {session.subtitle ? ` • ${session.subtitle}` : ""}
+                {passage.sectionRef}
               </div>
-              <h2 id="reader-title" className="mt-1 font-serif text-2xl leading-snug text-ink">
+              <h2 className="mt-1 font-serif text-xl leading-snug font-medium text-ink">
                 {passage.title}
               </h2>
-            </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setFontScale((prev) => (prev + 1) % FONT_SIZES.length)}
-                aria-label="Toggle reading text size"
-                title="Adjust text size"
-                className="inline-flex items-center gap-1 rounded-full border border-stone-border bg-surface px-2.5 py-1.5 text-[11px] font-semibold text-ink-secondary hover:text-ink"
+              <div
+                className={`mt-3.5 space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}
               >
-                <Type className="h-3.5 w-3.5" />
-                {fontScale === 0 ? "S" : fontScale === 1 ? "M" : "L"}
-              </button>
+                {passage.bodyText.split(/\r?\n\r?\n/).map((para, pIdx) => (
+                  <p key={pIdx}>{para}</p>
+                ))}
+              </div>
+            </article>
+          ))}
+        </div>
+
+        {/* Completion Action */}
+        <section className="mt-10 rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
+          {completed ? (
+            <div className="space-y-3 text-center">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <div>
+                <h3 className="font-serif text-xl font-medium text-ink">Reading Completed</h3>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  Recorded in your completed works and daily Stoic practice streak.
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={onClose}
-                aria-label="Close passage reader"
-                className="rounded-full border border-stone-border bg-surface p-2 text-ink-secondary hover:text-ink"
+                className="w-full rounded-xl border border-stone-border bg-parchment py-3 text-sm font-semibold text-ink transition hover:border-bronze"
               >
-                <X className="h-4 w-4" />
+                Back to Library
               </button>
-            </div>
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-1 font-medium">
-                <BookOpen className="h-3.5 w-3.5 text-bronze" />
-                {passage.sectionRef}
-              </span>
-              <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-1 font-medium">
-                <Clock className="h-3.5 w-3.5 text-bronze" />
-                {passage.estimatedReadMinutes} min
-              </span>
-            </div>
-
-            {total > 1 && (
-              <span className="text-[11px] font-semibold text-bronze">
-                Passage {currentIndex + 1} of {total}
-              </span>
-            )}
-          </div>
-
-          {total > 1 && (
-            <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-stone-recessed">
-              <div
-                className="h-full rounded-full bg-bronze transition-all duration-300"
-                style={{ width: `${progressPct}%` }}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* Scrollable Passage Body */}
-        <div ref={bodyRef} className="flex-1 overflow-y-auto overscroll-contain px-6 py-5">
-          <div className={`space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}>
-            {passage.bodyText.split(/\r?\n\r?\n/).map((para, index) => (
-              <p key={index}>{para}</p>
-            ))}
-          </div>
-        </div>
-
-        {/* Bottom Navigation */}
-        <div className="border-t border-stone-border bg-surface px-6 py-4">
-          {total > 1 ? (
-            <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                disabled={isFirst}
-                onClick={() => goToIndex(currentIndex - 1)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-stone-border bg-parchment px-4 py-3 text-xs font-semibold text-ink transition hover:border-bronze disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Previous
-              </button>
-
-              {isLast ? (
-                <button
-                  type="button"
-                  onClick={handleFinish}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-bronze py-3 text-sm font-semibold text-surface transition hover:bg-bronze-hover"
-                >
-                  <Check className="h-4 w-4" />
-                  Complete Reading
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => goToIndex(currentIndex + 1)}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-xl bg-ink py-3 text-sm font-semibold text-surface transition hover:bg-ink/90"
-                >
-                  Next Passage
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              )}
             </div>
           ) : (
-            <button
-              type="button"
-              onClick={handleFinish}
-              className="w-full rounded-xl bg-ink py-3 text-sm font-semibold text-surface transition hover:bg-ink/90"
-            >
-              Finish Contemplation
-            </button>
+            <div className="space-y-3">
+              <div>
+                <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+                  COMPLETE THIS READING
+                </div>
+                <h3 className="mt-1 font-serif text-xl font-medium text-ink">
+                  Finished reflecting on {session.collectionTitle}?
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-ink-secondary">
+                  Mark this work complete to log it in your archive and advance your daily streak.
+                </p>
+              </div>
+
+              {markError && (
+                <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  {markError}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={markingComplete || !targetWorkId}
+                onClick={handleMarkComplete}
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-ink py-3.5 text-sm font-semibold text-surface transition hover:bg-ink/90 disabled:opacity-60"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {markingComplete ? "Recording Completion..." : "Mark Reading Complete"}
+              </button>
+            </div>
           )}
-        </div>
-      </div>
+        </section>
+      </main>
     </div>
   );
 };

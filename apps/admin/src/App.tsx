@@ -78,6 +78,7 @@ export function App() {
     () => window.location.pathname === "/preview"
   );
   const [previewReloadNonce, setPreviewReloadNonce] = useState(0);
+  const [previewWelcomeTour, setPreviewWelcomeTour] = useState(false);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -108,6 +109,7 @@ export function App() {
   };
 
   const handleExitLivePreview = () => {
+    setPreviewWelcomeTour(false);
     setPreviewMode(false);
     if (window.location.pathname === "/preview") {
       window.history.pushState({}, "", "/");
@@ -227,6 +229,7 @@ export function App() {
     setStagedChanges([]);
     setAuditLogs([]);
     setPreviewStagedChanges([]);
+    setPreviewWelcomeTour(false);
     setPreviewMode(false);
     if (window.location.pathname === "/preview") {
       window.history.pushState({}, "", "/");
@@ -603,6 +606,19 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setPreviewWelcomeTour((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+                previewWelcomeTour
+                  ? "border-amber-300 bg-amber-300 text-[#1b1507]"
+                  : "border-white/15 bg-white/10 text-[#F3ECDC] hover:bg-white/20"
+              }`}
+            >
+              <Compass className="h-3 w-3" />
+              {previewWelcomeTour ? "Exit Tour" : "Welcome Tour"}
+            </button>
+
+            <button
+              type="button"
               onClick={() => setPreviewReloadNonce((n) => n + 1)}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#F3ECDC] transition hover:bg-white/20"
             >
@@ -628,7 +644,12 @@ export function App() {
             </div>
           }
         >
-          <StoaLiveApp key={previewReloadNonce} previewMode />
+          <StoaLiveApp
+            key={previewReloadNonce}
+            previewMode
+            showWelcomePreview={previewWelcomeTour}
+            onCloseWelcomePreview={() => setPreviewWelcomeTour(false)}
+          />
         </Suspense>
 
         <StagedChangesDrawer

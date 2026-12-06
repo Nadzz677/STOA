@@ -2,8 +2,8 @@ import React, { useState } from "react";
 import {
   ArrowRight,
   BookOpen,
+  CheckCircle2,
   ChevronRight,
-  Clock,
   HeartHandshake,
   Scale,
   ScrollText,
@@ -139,8 +139,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               {data.activeProgress.status === "COMPLETED" ? "COMPLETED" : "IN PROGRESS"}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
-              <Clock className="h-3 w-3" />
-              {data.activeProgress.minutesRemaining} min left
+              {data.activeProgress.status === "COMPLETED" ? (
+                <>
+                  <CheckCircle2 className="h-3 w-3 text-emerald-700" />
+                  Completed
+                </>
+              ) : (
+                "Active Scroll"
+              )}
             </span>
           </div>
 
@@ -183,7 +189,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             }
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-ink py-3 text-sm font-semibold text-surface transition hover:bg-ink/90"
           >
-            Resume Reading
+            {data.activeProgress.status === "COMPLETED" ? "Read Again" : "Open Full Work"}
             <ArrowRight className="h-4 w-4" />
           </button>
         </section>

@@ -6,7 +6,10 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    auth::{escape_like, require_authenticated_user, resolve_optional_user_or_guest},
+    auth::{
+        escape_like, require_authenticated_user, resolve_optional_user_or_guest,
+        stoic_rank_for_streak,
+    },
     error::AppError,
     models::{
         common::{fetch_user_header, PassageDetailDto},
@@ -515,6 +518,38 @@ pub async fn update_reading_progress(
     )
     .fetch_one(&mut *tx)
     .await?;
+
+    if status == "COMPLETED" {
+        let user_streak: Option<(u32, u32, Option<chrono::NaiveDate>)> = sqlx::query_as(
+            "SELECT current_streak_days, longest_streak_days, last_active_date FROM users WHERE id = ? FOR UPDATE",
+        )
+        .bind(user_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if let Some((current_streak, longest_streak, last_active_date)) = user_streak {
+            let today = chrono::Utc::now().date_naive();
+            let yesterday = today.pred_opt().unwrap_or(today);
+            let new_streak = match last_active_date {
+                Some(d) if d >= today => current_streak.max(1),
+                Some(d) if d == yesterday => current_streak.saturating_add(1),
+                _ => 1,
+            };
+            let new_longest = longest_streak.max(new_streak);
+            let new_badge = stoic_rank_for_streak(new_streak);
+
+            sqlx::query(
+                "UPDATE users SET current_streak_days = ?, longest_streak_days = ?, last_active_date = ?, stoic_state_badge = ? WHERE id = ?",
+            )
+            .bind(new_streak)
+            .bind(new_longest)
+            .bind(today)
+            .bind(new_badge)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
 
     tx.commit().await?;
 

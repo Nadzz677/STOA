@@ -241,6 +241,8 @@ export interface ReaderSession {
   collectionTitle: string;
   subtitle?: string;
   workId?: number;
+  workSlug?: string;
+  isCompleted?: boolean;
   passages: PassageDetailDto[];
   initialIndex: number;
 }

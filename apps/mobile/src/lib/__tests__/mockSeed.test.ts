@@ -16,7 +16,7 @@ import {
 describe("STOA canonical seed fixtures", () => {
   it("provides full Today companion data", () => {
     const today = buildSeedToday();
-    expect(today.user.currentStreakDays).toBe(42);
+    expect(today.user.currentStreakDays).toBe(0);
     expect(today.dailyVirtue.name).toBe("TEMPERANCE");
     expect(today.axiomOfTheDay.philosopherName).toBe("Marcus Aurelius");
     expect(today.dailyDiscourse.bodyText.length).toBeGreaterThan(50);
@@ -74,9 +74,9 @@ describe("STOA canonical seed fixtures", () => {
 
   it("computes practitioner profile rank roadmap and stats", () => {
     const profile = buildSeedProfile();
-    expect(profile.rankProgress.currentRank).toBe("Ataraxia");
-    expect(profile.rankProgress.nextRank).toBe("Apatheia");
-    expect(profile.rankProgress.daysToNextRank).toBe(8);
-    expect(profile.rankProgress.milestones).toHaveLength(4);
+    expect(profile.rankProgress.currentRank).toBe("Novice");
+    expect(profile.rankProgress.nextRank).toBe("Disciple");
+    expect(profile.rankProgress.daysToNextRank).toBe(3);
+    expect(profile.rankProgress.milestones).toHaveLength(8);
   });
 });

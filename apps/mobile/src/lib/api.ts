@@ -53,11 +53,34 @@ function resolveApiBaseUrl(): string {
 
 const API_BASE_URL = resolveApiBaseUrl();
 const AUTH_TOKEN_KEY = "stoa_auth_token";
+const CACHED_PROFILE_KEY = "stoa_cached_profile";
 
 let unauthorizedListener: (() => void) | null = null;
 
 export function setUnauthorizedListener(fn: (() => void) | null): void {
   unauthorizedListener = fn;
+}
+
+export function hasAuthToken(): boolean {
+  return Boolean(getAuthToken());
+}
+
+export function getCachedProfile(): PractitionerProfileDto | null {
+  try {
+    const raw = window.localStorage.getItem(CACHED_PROFILE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as PractitionerProfileDto;
+  } catch {
+    return null;
+  }
+}
+
+function setCachedProfile(profile: PractitionerProfileDto): void {
+  try {
+    window.localStorage.setItem(CACHED_PROFILE_KEY, JSON.stringify(profile));
+  } catch {
+    // Ignore storage errors in restricted environments
+  }
 }
 
 function getAuthToken(): string | null {
@@ -76,9 +99,10 @@ function setAuthToken(token: string): void {
   }
 }
 
-function clearAuthToken(): void {
+export function clearAuthToken(): void {
   try {
     window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    window.localStorage.removeItem(CACHED_PROFILE_KEY);
   } catch {
     // Ignore storage errors
   }
@@ -439,9 +463,16 @@ export const stoaApi = {
   async getProfile(): Promise<ApiResult<PractitionerProfileDto>> {
     try {
       const data = await fetchPublicGetWithGuestRetry<PractitionerProfileDto>(`/api/profile`);
+      if (!data.user.isGuest) {
+        setCachedProfile(data);
+      }
       return { data, source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
+      const cached = getCachedProfile();
+      if (cached && !cached.user.isGuest) {
+        return { data: cached, source: "seed" };
+      }
       return { data: buildSeedProfile(), source: "seed" };
     }
   },
@@ -454,25 +485,32 @@ export const stoaApi = {
         method: "PUT",
         body: JSON.stringify(payload),
       });
+      if (!data.user.isGuest) {
+        setCachedProfile(data);
+      }
       return { data, source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) {
         throw err;
       }
-      const fallback = buildSeedProfile();
-      return {
-        data: {
-          ...fallback,
-          user: {
-            ...fallback.user,
-            displayName: payload.displayName ?? fallback.user.displayName,
-            morningReminderTime:
-              payload.morningReminderTime ?? fallback.user.morningReminderTime,
-            eveningReminderTime:
-              payload.eveningReminderTime ?? fallback.user.eveningReminderTime,
-            preferredVirtue: payload.preferredVirtue ?? fallback.user.preferredVirtue,
-          },
+      const fallback = getCachedProfile() ?? buildSeedProfile();
+      const updated = {
+        ...fallback,
+        user: {
+          ...fallback.user,
+          displayName: payload.displayName ?? fallback.user.displayName,
+          morningReminderTime:
+            payload.morningReminderTime ?? fallback.user.morningReminderTime,
+          eveningReminderTime:
+            payload.eveningReminderTime ?? fallback.user.eveningReminderTime,
+          preferredVirtue: payload.preferredVirtue ?? fallback.user.preferredVirtue,
         },
+      };
+      if (!updated.user.isGuest) {
+        setCachedProfile(updated);
+      }
+      return {
+        data: updated,
         source: "seed",
       };
     }
@@ -488,6 +526,7 @@ export const stoaApi = {
       15_000
     );
     setAuthToken(data.token);
+    setCachedProfile(data.profile);
     return data;
   },
 
@@ -501,6 +540,7 @@ export const stoaApi = {
       15_000
     );
     setAuthToken(data.token);
+    setCachedProfile(data.profile);
     return data;
   },
 

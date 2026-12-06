@@ -285,10 +285,14 @@ pub fn session_expiry_utc() -> chrono::NaiveDateTime {
 
 pub fn stoic_rank_for_streak(streak: u32) -> &'static str {
     match streak {
-        100.. => "Eudaimonia",
-        50..=99 => "Apatheia",
-        14..=49 => "Ataraxia",
-        _ => "Prokopton",
+        180.. => "Eudaimonia",
+        100..=179 => "Sophos",
+        60..=99 => "Apatheia",
+        30..=59 => "Ataraxia",
+        14..=29 => "Enkrateia",
+        7..=13 => "Prokopton",
+        3..=6 => "Disciple",
+        _ => "Novice",
     }
 }
 
@@ -340,14 +344,21 @@ mod tests {
 
     #[test]
     fn stoic_rank_tiers_match_milestones() {
-        assert_eq!(stoic_rank_for_streak(0), "Prokopton");
-        assert_eq!(stoic_rank_for_streak(1), "Prokopton");
+        assert_eq!(stoic_rank_for_streak(0), "Novice");
+        assert_eq!(stoic_rank_for_streak(2), "Novice");
+        assert_eq!(stoic_rank_for_streak(3), "Disciple");
+        assert_eq!(stoic_rank_for_streak(6), "Disciple");
+        assert_eq!(stoic_rank_for_streak(7), "Prokopton");
         assert_eq!(stoic_rank_for_streak(13), "Prokopton");
-        assert_eq!(stoic_rank_for_streak(14), "Ataraxia");
-        assert_eq!(stoic_rank_for_streak(49), "Ataraxia");
-        assert_eq!(stoic_rank_for_streak(50), "Apatheia");
+        assert_eq!(stoic_rank_for_streak(14), "Enkrateia");
+        assert_eq!(stoic_rank_for_streak(29), "Enkrateia");
+        assert_eq!(stoic_rank_for_streak(30), "Ataraxia");
+        assert_eq!(stoic_rank_for_streak(59), "Ataraxia");
+        assert_eq!(stoic_rank_for_streak(60), "Apatheia");
         assert_eq!(stoic_rank_for_streak(99), "Apatheia");
-        assert_eq!(stoic_rank_for_streak(100), "Eudaimonia");
+        assert_eq!(stoic_rank_for_streak(100), "Sophos");
+        assert_eq!(stoic_rank_for_streak(179), "Sophos");
+        assert_eq!(stoic_rank_for_streak(180), "Eudaimonia");
         assert_eq!(stoic_rank_for_streak(250), "Eudaimonia");
     }
 }

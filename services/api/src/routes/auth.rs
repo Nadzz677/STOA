@@ -20,11 +20,15 @@ use crate::{
 };
 
 fn build_rank_progress(streak: u32) -> RankProgressDto {
-    let tiers: [(&str, u32); 4] = [
-        ("Prokopton", 1),
-        ("Ataraxia", 14),
-        ("Apatheia", 50),
-        ("Eudaimonia", 100),
+    let tiers: [(&str, u32); 8] = [
+        ("Novice", 0),
+        ("Disciple", 3),
+        ("Prokopton", 7),
+        ("Enkrateia", 14),
+        ("Ataraxia", 30),
+        ("Apatheia", 60),
+        ("Sophos", 100),
+        ("Eudaimonia", 180),
     ];
 
     let current_rank = stoic_rank_for_streak(streak).to_string();
@@ -244,7 +248,7 @@ pub async fn register(
 
     let password_hash = hash_password_async(payload.password).await?;
 
-    let insert_res = sqlx::query!(
+    let insert_res = sqlx::query(
         r#"
         INSERT INTO users (
             username,
@@ -257,13 +261,13 @@ pub async fn register(
             longest_streak_days,
             last_active_date
         )
-        VALUES (?, ?, ?, 'USER', ?, 'Prokopton', 0, 0, NULL)
+        VALUES (?, ?, ?, 'USER', ?, 'Novice', 0, 0, NULL)
         "#,
-        username,
-        email,
-        password_hash,
-        display_name
     )
+    .bind(&username)
+    .bind(&email)
+    .bind(&password_hash)
+    .bind(&display_name)
     .execute(&state.db)
     .await
     .map_err(|err| {
@@ -676,20 +680,27 @@ mod tests {
 
     #[test]
     fn builds_rank_progress_across_all_tiers() {
-        let early = build_rank_progress(5);
-        assert_eq!(early.current_rank, "Prokopton");
-        assert_eq!(early.next_rank.as_deref(), Some("Ataraxia"));
-        assert_eq!(early.days_to_next_rank, 9);
-        assert_eq!(early.milestones.len(), 4);
-        assert!(early.milestones[0].reached);
-        assert!(!early.milestones[1].reached);
+        let novice = build_rank_progress(0);
+        assert_eq!(novice.current_rank, "Novice");
+        assert_eq!(novice.next_rank.as_deref(), Some("Disciple"));
+        assert_eq!(novice.days_to_next_rank, 3);
+        assert_eq!(novice.milestones.len(), 8);
+        assert!(novice.milestones[0].reached);
+        assert!(!novice.milestones[1].reached);
 
-        let mid = build_rank_progress(42);
+        let early = build_rank_progress(3);
+        assert_eq!(early.current_rank, "Disciple");
+        assert_eq!(early.next_rank.as_deref(), Some("Prokopton"));
+        assert_eq!(early.days_to_next_rank, 4);
+        assert!(early.milestones[1].reached);
+        assert!(!early.milestones[2].reached);
+
+        let mid = build_rank_progress(30);
         assert_eq!(mid.current_rank, "Ataraxia");
         assert_eq!(mid.next_rank.as_deref(), Some("Apatheia"));
-        assert_eq!(mid.days_to_next_rank, 8);
+        assert_eq!(mid.days_to_next_rank, 30);
 
-        let apex = build_rank_progress(120);
+        let apex = build_rank_progress(180);
         assert_eq!(apex.current_rank, "Eudaimonia");
         assert_eq!(apex.next_rank, None);
         assert_eq!(apex.days_to_next_rank, 0);

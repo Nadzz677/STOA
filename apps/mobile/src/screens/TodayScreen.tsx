@@ -224,8 +224,8 @@ export const TodayScreen: React.FC<TodayScreenProps> = ({
             <span className="rounded-md bg-ink/75 px-2.5 py-1 text-[10px] font-bold tracking-[0.1em] text-surface uppercase backdrop-blur-xs">
               DAILY DISCOURSE
             </span>
-            <span className="rounded-md bg-ink/75 px-2.5 py-1 text-[11px] font-medium text-surface backdrop-blur-xs">
-              {data.dailyDiscourse.estimatedReadMinutes} min read
+            <span className="rounded-md bg-ink/75 px-2.5 py-1 text-[10px] font-semibold tracking-[0.08em] text-surface uppercase backdrop-blur-xs">
+              {data.dailyDiscourse.category}
             </span>
           </div>
         </div>
