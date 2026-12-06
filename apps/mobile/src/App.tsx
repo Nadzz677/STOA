@@ -40,6 +40,7 @@ import type {
 import { HeaderBar } from "./components/HeaderBar";
 import { BottomTabBar } from "./components/BottomTabBar";
 import { AllCanonicalWorksPage } from "./components/AllCanonicalWorksPage";
+import { CompletedWorksPage } from "./components/CompletedWorksPage";
 import { PassageReaderSheet } from "./components/PassageReaderSheet";
 import { PhilosopherProfileSheet } from "./components/PhilosopherProfileSheet";
 import { ProfileSheet, type ProfileView } from "./components/ProfileSheet";
@@ -114,6 +115,7 @@ export function App({
   const debouncedFiguresQuery = useDebouncedValue(figuresQuery, 250);
 
   const [allWorksOpen, setAllWorksOpen] = useState(false);
+  const [completedWorksOpen, setCompletedWorksOpen] = useState(false);
   const [readerSession, setReaderSession] = useState<ReaderSession | null>(null);
   const [figureDetail, setFigureDetail] = useState<PhilosopherDetailResponseDto | null>(null);
   const [wallpaperQuote, setWallpaperQuote] = useState<QuoteDto | null>(null);
@@ -127,7 +129,12 @@ export function App({
   quotesSavedOnlyRef.current = quotesSavedOnly;
 
   const hasModalOpen = Boolean(
-    readerSession || figureDetail || allWorksOpen || wallpaperQuote || profileView
+    readerSession ||
+      figureDetail ||
+      allWorksOpen ||
+      completedWorksOpen ||
+      wallpaperQuote ||
+      profileView
   );
 
   // Sync unauthorized listener so expired tokens return cleanly to Auth gate
@@ -232,6 +239,8 @@ export function App({
         setReaderSession(null);
       } else if (figureDetail) {
         setFigureDetail(null);
+      } else if (completedWorksOpen) {
+        setCompletedWorksOpen(false);
       } else if (allWorksOpen) {
         setAllWorksOpen(false);
       } else if (profileView === "account") {
@@ -245,7 +254,15 @@ export function App({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [wallpaperQuote, readerSession, figureDetail, allWorksOpen, profileView, previewMode]);
+  }, [
+    wallpaperQuote,
+    readerSession,
+    figureDetail,
+    completedWorksOpen,
+    allWorksOpen,
+    profileView,
+    previewMode,
+  ]);
 
   const handleSelectTab = (tab: TabKey) => {
     setActiveTab(tab);
@@ -644,11 +661,13 @@ export function App({
       }));
       setReaderSession((prev) => (prev ? { ...prev, isCompleted: true } : null));
 
-      const [todayRes, profileRes] = await Promise.all([
+      const [todayRes, profileRes, libRes] = await Promise.all([
         stoaApi.getToday(),
         stoaApi.getProfile(),
+        stoaApi.getLibrary({ category: libraryCategory, q: debouncedLibraryQuery }),
       ]);
       setTodayData(todayRes.data);
+      setLibraryData(libRes.data);
       if (!profileRes.data.user.isGuest) {
         setProfileData(profileRes.data);
       }
@@ -821,6 +840,7 @@ export function App({
             onChangeSearch={setLibraryQuery}
             onOpenWork={handleOpenWork}
             onOpenAllWorks={() => setAllWorksOpen(true)}
+            onOpenCompletedWorks={() => setCompletedWorksOpen(true)}
             onOpenAnthology={handleOpenAnthology}
             onDrawRandom={handleDrawRandomFragment}
           />
@@ -858,10 +878,19 @@ export function App({
         open={allWorksOpen}
         previewMode={previewMode}
         works={allWorksList}
+        completedWorkIds={new Set((libraryData.completedWorks ?? []).map((w) => w.id))}
         categories={libraryData.categories}
         initialCategory={libraryCategory}
         initialQuery={libraryQuery}
         onClose={() => setAllWorksOpen(false)}
+        onOpenWork={(slug) => void handleOpenWork(slug)}
+      />
+
+      <CompletedWorksPage
+        open={completedWorksOpen}
+        previewMode={previewMode}
+        works={libraryData.completedWorks ?? []}
+        onClose={() => setCompletedWorksOpen(false)}
         onOpenWork={(slug) => void handleOpenWork(slug)}
       />
 

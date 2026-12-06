@@ -27,6 +27,21 @@ pub struct LibraryQuery {
     pub q: Option<String>,
 }
 
+#[derive(sqlx::FromRow)]
+struct CompletedWorkRow {
+    id: u64,
+    slug: String,
+    title: String,
+    philosopher_id: u64,
+    philosopher_name: String,
+    work_type_badge: String,
+    synopsis: String,
+    category: String,
+    cover_theme: String,
+    total_passages: u32,
+    is_canonical: bool,
+}
+
 pub async fn get_library(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -137,8 +152,41 @@ pub async fn get_library(
         .map_err(AppError::from)
     };
 
-    let (user, progress_row, works_rows, anthology_rows) =
-        tokio::try_join!(user_fut, progress_fut, works_fut, anthology_fut)?;
+    let completed_fut = async {
+        sqlx::query_as::<_, CompletedWorkRow>(
+            r#"
+            SELECT
+                w.id,
+                w.slug,
+                w.title,
+                w.philosopher_id,
+                ph.name AS philosopher_name,
+                w.work_type_badge,
+                w.synopsis,
+                w.category,
+                w.cover_theme,
+                w.total_passages,
+                w.is_canonical
+            FROM user_reading_progress urp
+            INNER JOIN works w ON w.id = urp.work_id
+            INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+            WHERE urp.user_id = ? AND urp.status = 'COMPLETED'
+            ORDER BY urp.updated_at DESC, w.id ASC
+            "#,
+        )
+        .bind(user_id)
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (user, progress_row, works_rows, anthology_rows, completed_rows) = tokio::try_join!(
+        user_fut,
+        progress_fut,
+        works_fut,
+        anthology_fut,
+        completed_fut
+    )?;
 
     let active_progress = progress_row.map(|p| ReadingProgressDto {
         work_id: p.work_id,
@@ -184,6 +232,23 @@ pub async fn get_library(
         })
         .collect();
 
+    let completed_works = completed_rows
+        .into_iter()
+        .map(|w| WorkCardDto {
+            id: w.id,
+            slug: w.slug,
+            title: w.title,
+            philosopher_id: w.philosopher_id,
+            philosopher_name: w.philosopher_name,
+            work_type_badge: w.work_type_badge,
+            synopsis: w.synopsis,
+            category: w.category,
+            cover_theme: w.cover_theme,
+            total_passages: w.total_passages,
+            is_canonical: w.is_canonical,
+        })
+        .collect();
+
     Ok(Json(LibraryResponseDto {
         user,
         categories: vec![
@@ -197,6 +262,7 @@ pub async fn get_library(
         ],
         active_progress,
         canonical_works,
+        completed_works,
         anthologies,
         random_fragment: None,
     }))

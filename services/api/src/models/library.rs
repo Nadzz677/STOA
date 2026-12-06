@@ -53,6 +53,7 @@ pub struct LibraryResponseDto {
     pub categories: Vec<String>,
     pub active_progress: Option<ReadingProgressDto>,
     pub canonical_works: Vec<WorkCardDto>,
+    pub completed_works: Vec<WorkCardDto>,
     pub anthologies: Vec<AnthologyCardDto>,
     pub random_fragment: Option<PassageDetailDto>,
 }

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, BookOpen, Search, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookOpen, CheckCircle2, Search, X } from "lucide-react";
 import type { WorkCardDto } from "../types/api";
 import { WorkCoverIllustration } from "./ClassicalArtwork";
 
@@ -7,6 +7,7 @@ interface AllCanonicalWorksPageProps {
   open: boolean;
   previewMode?: boolean;
   works: WorkCardDto[];
+  completedWorkIds?: Set<number>;
   categories: string[];
   initialCategory?: string;
   initialQuery?: string;
@@ -18,6 +19,7 @@ export const AllCanonicalWorksPage: React.FC<AllCanonicalWorksPageProps> = ({
   open,
   previewMode = false,
   works,
+  completedWorkIds,
   categories,
   initialCategory = "ALL",
   initialQuery = "",
@@ -174,6 +176,12 @@ export const AllCanonicalWorksPage: React.FC<AllCanonicalWorksPageProps> = ({
                     <span className="absolute top-2 left-2 rounded-md bg-surface/95 px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs">
                       {work.workTypeBadge}
                     </span>
+                    {completedWorkIds?.has(work.id) && (
+                      <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 rounded-md bg-emerald-700/95 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-2xs">
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        Done
+                      </span>
+                    )}
                   </div>
                   <div className="mt-2.5 text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
                     {work.philosopherName}

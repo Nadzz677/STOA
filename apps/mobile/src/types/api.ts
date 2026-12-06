@@ -125,6 +125,7 @@ export interface LibraryResponseDto {
   categories: string[];
   activeProgress: ReadingProgressDto | null;
   canonicalWorks: WorkCardDto[];
+  completedWorks?: WorkCardDto[];
   anthologies: AnthologyCardDto[];
   randomFragment: PassageDetailDto | null;
 }

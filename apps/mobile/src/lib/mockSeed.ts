@@ -720,6 +720,7 @@ export function buildSeedLibrary(category?: string, q?: string): LibraryResponse
       status: "IN_PROGRESS",
     },
     canonicalWorks: works,
+    completedWorks: [],
     anthologies,
     randomFragment: SEED_PASSAGES[randomIndex],
   };

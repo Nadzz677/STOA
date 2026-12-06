@@ -24,6 +24,7 @@ interface LibraryScreenProps {
   onChangeSearch: (q: string) => void;
   onOpenWork: (workSlug: string, currentPassageId?: number) => void;
   onOpenAllWorks: () => void;
+  onOpenCompletedWorks: () => void;
   onOpenAnthology: (anthologySlug: string) => void;
   onDrawRandom: () => void;
 }
@@ -44,6 +45,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onChangeSearch,
   onOpenWork,
   onOpenAllWorks,
+  onOpenCompletedWorks,
   onOpenAnthology,
   onDrawRandom,
 }) => {
@@ -51,6 +53,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const hasActiveFilter = selectedCategory !== "ALL";
   const featuredCanonicalWorks = data.canonicalWorks.slice(0, 4);
   const fullWorkCount = Math.max(data.canonicalWorks.length, totalCanonicalCount ?? 0);
+  const completedWorks = data.completedWorks ?? [];
+  const completedIds = new Set(completedWorks.map((w) => w.id));
 
   return (
     <div className="space-y-6">
@@ -136,23 +140,16 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         )}
       </section>
 
-      {/* Active Reading Progress */}
-      {data.activeProgress && (
+      {/* Active Reading Progress (In-Progress only; completed works appear in Completed Works below) */}
+      {data.activeProgress && data.activeProgress.status !== "COMPLETED" && (
         <section className="rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
           <div className="flex items-center justify-between">
             <span className="inline-flex items-center gap-1.5 text-[10px] font-bold tracking-[0.12em] text-ink-secondary uppercase">
               <span className="h-1.5 w-1.5 rounded-full bg-bronze" />
-              {data.activeProgress.status === "COMPLETED" ? "COMPLETED" : "IN PROGRESS"}
+              IN PROGRESS
             </span>
             <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
-              {data.activeProgress.status === "COMPLETED" ? (
-                <>
-                  <CheckCircle2 className="h-3 w-3 text-emerald-700" />
-                  Completed
-                </>
-              ) : (
-                "Active Scroll"
-              )}
+              Active Scroll
             </span>
           </div>
 
@@ -195,20 +192,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             }
             className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-ink py-3 text-sm font-semibold text-surface transition hover:bg-ink/90"
           >
-            {data.activeProgress.status === "COMPLETED" ? "Read Again" : "Open Full Work"}
+            Open Full Work
             <ArrowRight className="h-4 w-4" />
           </button>
         </section>
       )}
 
-      {/* Canonical Works 2x2 Grid (Top 4 Featured) */}
+      {/* Canonical Works 2x2 Grid (Strictly 4 Featured; SEE ALL opens dedicated page) */}
       <section>
         <div className="mb-3 flex items-end justify-between">
           <div>
             <div className="flex items-baseline gap-2">
               <h2 className="font-serif text-2xl font-medium text-ink">Canonical Works</h2>
               <span className="text-[10px] font-bold tracking-[0.08em] text-ink-muted uppercase">
-                {data.canonicalWorks.length} WORKS
+                {fullWorkCount} WORKS
               </span>
             </div>
             <p className="text-xs text-ink-muted">The pillars of Roman &amp; Greek Stoicism</p>
@@ -216,9 +213,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <button
             type="button"
             onClick={onOpenAllWorks}
-            className="text-[10px] font-bold tracking-[0.1em] text-bronze uppercase"
+            className="inline-flex items-center gap-1 rounded-full border border-bronze/35 bg-terracotta-wash px-3 py-1 text-[10px] font-bold tracking-[0.1em] text-bronze uppercase transition hover:bg-bronze hover:text-surface"
           >
             SEE ALL
+            <ArrowRight className="h-3 w-3" />
           </button>
         </div>
 
@@ -227,7 +225,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             No canonical works matched the selected theme or search query.
           </div>
         ) : (
-        <>
           <div className="grid grid-cols-2 gap-3">
             {featuredCanonicalWorks.map((work) => (
               <article
@@ -240,6 +237,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     <span className="absolute top-2 left-2 rounded-md bg-surface/95 px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs">
                       {work.workTypeBadge}
                     </span>
+                    {completedIds.has(work.id) && (
+                      <span className="absolute top-2 right-2 inline-flex items-center gap-0.5 rounded-md bg-emerald-700/95 px-1.5 py-0.5 text-[9px] font-bold text-white shadow-2xs">
+                        <CheckCircle2 className="h-2.5 w-2.5" />
+                        Done
+                      </span>
+                    )}
                   </div>
                   <div className="mt-2.5 text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
                     {work.philosopherName}
@@ -263,27 +266,72 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               </article>
             ))}
           </div>
+        )}
+      </section>
 
-          {fullWorkCount > 4 && (
+      {/* Completed Works Section */}
+      <section>
+        <div className="mb-3 flex items-end justify-between">
+          <div>
+            <div className="flex items-baseline gap-2">
+              <h2 className="font-serif text-2xl font-medium text-ink">Completed Works</h2>
+              <span className="text-[10px] font-bold tracking-[0.08em] text-emerald-700 uppercase">
+                {completedWorks.length} DONE
+              </span>
+            </div>
+            <p className="text-xs text-ink-muted">Canonical texts you have finished reading</p>
+          </div>
+          {completedWorks.length > 0 && (
             <button
               type="button"
-              onClick={onOpenAllWorks}
-              className="mt-3.5 flex w-full items-center justify-between rounded-2xl border border-stone-border bg-surface px-4 py-3.5 text-left shadow-[0_2px_8px_rgba(35,31,27,0.03)] transition hover:border-bronze"
+              onClick={onOpenCompletedWorks}
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-700/25 bg-emerald-50 px-3 py-1 text-[10px] font-bold tracking-[0.1em] text-emerald-800 uppercase transition hover:bg-emerald-700 hover:text-white"
             >
-              <div>
-                <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
-                  EXPLORE COMPLETE ARCHIVE
-                </div>
-                <div className="mt-0.5 font-serif text-base font-medium text-ink">
-                  View All {fullWorkCount} Canonical Works
-                </div>
-              </div>
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-terracotta-wash text-bronze">
-                <ArrowRight className="h-4 w-4" />
-              </span>
+              SEE ALL
+              <ArrowRight className="h-3 w-3" />
             </button>
           )}
-        </>
+        </div>
+
+        {completedWorks.length === 0 ? (
+          <div className="flex items-center gap-3 rounded-2xl border border-stone-border bg-surface p-4">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-stone-recessed text-bronze">
+              <CheckCircle2 className="h-5 w-5" />
+            </div>
+            <p className="text-xs leading-relaxed text-ink-secondary">
+              No completed works yet — finish reading any canonical work and tap{" "}
+              <strong className="text-ink">Mark Reading Complete</strong> to collect it here.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {completedWorks.slice(0, 3).map((work) => (
+              <button
+                key={work.id}
+                type="button"
+                onClick={() => onOpenWork(work.slug)}
+                className="flex w-full items-center justify-between gap-3 rounded-2xl border border-stone-border bg-surface p-3.5 text-left transition hover:border-bronze/60"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                    <CheckCircle2 className="h-4.5 w-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
+                      {work.philosopherName}
+                    </div>
+                    <div className="truncate font-serif text-base font-medium text-ink">
+                      {work.title}
+                    </div>
+                  </div>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
+                  Done
+                  <ChevronRight className="h-3 w-3" />
+                </span>
+              </button>
+            ))}
+          </div>
         )}
       </section>
 
