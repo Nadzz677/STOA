@@ -5,11 +5,20 @@ import { ClassicalBustAvatar } from "./ClassicalArtwork";
 interface HeaderBarProps {
   user: UserHeaderDto;
   onOpenProfile: () => void;
+  previewMode?: boolean;
 }
 
-export const HeaderBar: React.FC<HeaderBarProps> = ({ user, onOpenProfile }) => {
+export const HeaderBar: React.FC<HeaderBarProps> = ({
+  user,
+  onOpenProfile,
+  previewMode = false,
+}) => {
   return (
-    <header className="sticky top-0 z-30 border-b border-stone-border bg-parchment/95 px-4 pt-[max(env(safe-area-inset-top),2.25rem)] pb-3 backdrop-blur-sm sm:pt-3">
+    <header
+      className={`sticky z-30 border-b border-stone-border bg-parchment/95 px-4 pb-3 backdrop-blur-sm ${
+        previewMode ? "top-12 pt-3" : "top-0 pt-[max(env(safe-area-inset-top),2.25rem)] sm:pt-3"
+      }`}
+    >
       <div className="mx-auto flex max-w-md items-center justify-between">
         <div className="w-28" aria-hidden="true" />
 

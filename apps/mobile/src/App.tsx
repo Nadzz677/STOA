@@ -41,7 +41,11 @@ function useDebouncedValue<T>(value: T, delayMs: number): T {
   return debounced;
 }
 
-export function App() {
+export interface AppProps {
+  previewMode?: boolean;
+}
+
+export function App({ previewMode = false }: AppProps = {}) {
   const [activeTab, setActiveTab] = useState<TabKey>("today");
   const [authVersion, setAuthVersion] = useState(0);
   const [syncNonce, setSyncNonce] = useState(0);
@@ -103,6 +107,7 @@ export function App() {
   // Integrate modal stack with Android hardware/gesture Back via History API
   const modalDepthRef = useRef(0);
   useEffect(() => {
+    if (previewMode) return;
     if (hasModalOpen && modalDepthRef.current === 0) {
       window.history.pushState({ stoaModal: true }, "");
       modalDepthRef.current = 1;
@@ -112,9 +117,10 @@ export function App() {
         window.history.back();
       }
     }
-  }, [hasModalOpen]);
+  }, [hasModalOpen, previewMode]);
 
   useEffect(() => {
+    if (previewMode) return;
     const onPopState = () => {
       if (wallpaperQuote) {
         setWallpaperQuote(null);
@@ -129,7 +135,7 @@ export function App() {
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [wallpaperQuote, readerSession, figureDetail, profileOpen]);
+  }, [wallpaperQuote, readerSession, figureDetail, profileOpen, previewMode]);
 
   const handleSelectTab = (tab: TabKey) => {
     setActiveTab(tab);
@@ -438,14 +444,18 @@ export function App() {
 
   return (
     <div className="min-h-screen bg-parchment text-ink">
-      <HeaderBar user={todayData.user} onOpenProfile={handleOpenProfileSheet} />
+      <HeaderBar
+        user={todayData.user}
+        onOpenProfile={handleOpenProfileSheet}
+        previewMode={previewMode}
+      />
 
       {dataSource !== "live" && (
         <div
           className={`mx-auto flex max-w-md items-center justify-between gap-2 px-4 py-2 text-[11px] font-medium ${
             dataSource === "connecting"
-              ? "bg-parchment-deep/60 text-ink-muted"
-              : "bg-amber-50 text-amber-900 border-b border-amber-200/70"
+              ? "bg-stone-recessed/80 text-ink-muted"
+              : "border-b border-amber-200/70 bg-amber-50 text-amber-900"
           }`}
         >
           <span>

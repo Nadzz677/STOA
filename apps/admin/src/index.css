@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../mobile/src";
 
 @theme {
   --color-sidebar: #F4EFE6;
@@ -7,6 +8,7 @@
   --color-stone-recessed: #F2EDE4;
   --color-stone-border: #E6DDD0;
   --color-terracotta-wash: #F5E6D6;
+  --color-terracotta-border: #EAD1BC;
   --color-ink: #231F1B;
   --color-ink-secondary: #5C544B;
   --color-ink-muted: #8A8075;
@@ -24,4 +26,13 @@
     background-color: var(--color-parchment);
     color: var(--color-ink);
   }
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }

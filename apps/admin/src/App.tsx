@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
+  ArrowLeft,
   BookOpen,
   CalendarDays,
   Compass,
@@ -31,11 +32,8 @@ import type {
 } from "./types/admin";
 import { CurationWorkspace } from "./components/CurationWorkspace";
 import { CatalogWorkspaces } from "./components/CatalogWorkspaces";
-import { LiveAppPreviewModal } from "./components/LiveAppPreviewModal";
 
-const LIVE_APP_URL =
-  import.meta.env.VITE_LIVE_APP_URL?.trim().replace(/\/$/, "") ||
-  (import.meta.env.PROD ? "https://stoa-app.pages.dev" : "http://localhost:5173");
+const StoaLiveApp = lazy(() => import("@stoa-mobile-app"));
 
 const SECTION_TITLES: Record<AdminSection, string> = {
   overview: "Overview & Schedule",
@@ -66,7 +64,10 @@ export function App() {
   const [createNonce, setCreateNonce] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState(
+    () => window.location.pathname === "/preview"
+  );
+  const [previewReloadNonce, setPreviewReloadNonce] = useState(0);
   const toastTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((msg: string) => {
@@ -79,6 +80,31 @@ export function App() {
       toastTimerRef.current = null;
     }, 3000);
   }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setPreviewMode(window.location.pathname === "/preview");
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  const handleOpenLivePreview = () => {
+    setPreviewMode(true);
+    if (window.location.pathname !== "/preview") {
+      window.history.pushState({ stoaPreview: true }, "", "/preview");
+    }
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  };
+
+  const handleExitLivePreview = () => {
+    setPreviewMode(false);
+    if (window.location.pathname === "/preview") {
+      window.history.pushState({}, "", "/");
+    }
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    void loadAll();
+  };
 
   useEffect(() => {
     return () => {
@@ -407,6 +433,51 @@ export function App() {
     );
   }
 
+  if (previewMode) {
+    return (
+      <div className="min-h-screen bg-parchment text-ink">
+        <div className="sticky top-0 z-40 flex h-12 items-center justify-between gap-3 border-b border-white/10 bg-[#202945] px-4 text-[#F3ECDC] shadow-sm">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+            <span className="truncate text-[11px] font-semibold tracking-[0.14em] uppercase">
+              STOA APP LIVE PREVIEW
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setPreviewReloadNonce((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#F3ECDC] transition hover:bg-white/20"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Refresh Data
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExitLivePreview}
+              className="inline-flex items-center gap-1.5 rounded-full bg-emerald-400 px-3.5 py-1 text-[11px] font-semibold text-[#0c1f17] transition hover:bg-emerald-300"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Return to Curator Console
+            </button>
+          </div>
+        </div>
+
+        <Suspense
+          fallback={
+            <div className="flex min-h-[calc(100vh-3rem)] items-center justify-center bg-parchment text-xs text-ink-muted">
+              Loading STOA Live App Preview...
+            </div>
+          }
+        >
+          <StoaLiveApp key={previewReloadNonce} previewMode />
+        </Suspense>
+      </div>
+    );
+  }
+
   const navItems: {
     key: AdminSection;
     label: string;
@@ -562,7 +633,7 @@ export function App() {
 
             <button
               type="button"
-              onClick={() => setPreviewOpen(true)}
+              onClick={handleOpenLivePreview}
               className="inline-flex items-center gap-1.5 rounded-xl border border-stone-border bg-parchment px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-bronze hover:bg-surface"
             >
               <Smartphone className="h-3.5 w-3.5 text-bronze" />
@@ -693,12 +764,6 @@ export function App() {
           )}
         </main>
       </div>
-
-      <LiveAppPreviewModal
-        open={previewOpen}
-        appUrl={LIVE_APP_URL}
-        onClose={() => setPreviewOpen(false)}
-      />
     </div>
   );
 }
