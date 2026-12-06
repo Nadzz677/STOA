@@ -243,6 +243,7 @@ export interface ReaderSession {
   workId?: number;
   workSlug?: string;
   isCompleted?: boolean;
+  isLoading?: boolean;
   passages: PassageDetailDto[];
   initialIndex: number;
 }

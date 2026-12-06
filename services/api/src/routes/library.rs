@@ -33,8 +33,6 @@ pub async fn get_library(
     Query(params): Query<LibraryQuery>,
 ) -> Result<Json<LibraryResponseDto>, AppError> {
     let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-    let user = fetch_user_header(&state.db, user_id).await?;
-
     let category_filter = params
         .category
         .as_deref()
@@ -49,8 +47,11 @@ pub async fn get_library(
         .filter(|s| !s.is_empty())
         .map(|s| format!("%{}%", escape_like(s)));
 
-    let progress_row = sqlx::query!(
-        r#"
+    let user_fut = fetch_user_header(&state.db, user_id);
+
+    let progress_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             urp.work_id,
             w.slug AS work_slug,
@@ -70,26 +71,16 @@ pub async fn get_library(
         ORDER BY urp.updated_at DESC
         LIMIT 1
         "#,
-        user_id
-    )
-    .fetch_optional(&state.db)
-    .await?;
+            user_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let active_progress = progress_row.map(|p| ReadingProgressDto {
-        work_id: p.work_id,
-        work_slug: p.work_slug,
-        work_title: p.work_title,
-        philosopher_name: p.philosopher_name,
-        current_passage_id: p.current_passage_id,
-        section_ref: p.section_ref,
-        excerpt: p.excerpt,
-        progress_percent: p.progress_percent,
-        minutes_remaining: p.minutes_remaining,
-        status: p.status,
-    });
-
-    let works_rows = sqlx::query!(
-        r#"
+    let works_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             w.id,
             w.slug,
@@ -109,15 +100,58 @@ pub async fn get_library(
           AND (? IS NULL OR w.title LIKE ? ESCAPE '\\' OR w.synopsis LIKE ? ESCAPE '\\' OR ph.name LIKE ? ESCAPE '\\')
         ORDER BY w.id ASC
         "#,
-        category_filter,
-        category_filter,
-        search_like,
-        search_like,
-        search_like,
-        search_like
-    )
-    .fetch_all(&state.db)
-    .await?;
+            category_filter,
+            category_filter,
+            search_like,
+            search_like,
+            search_like,
+            search_like
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let anthology_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            id,
+            slug,
+            title,
+            subtitle_meta,
+            description,
+            icon_key,
+            curated_count,
+            sort_order
+        FROM anthologies
+        WHERE (? IS NULL OR title LIKE ? ESCAPE '\\' OR subtitle_meta LIKE ? ESCAPE '\\')
+        ORDER BY sort_order ASC, id ASC
+        "#,
+            search_like,
+            search_like,
+            search_like
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (user, progress_row, works_rows, anthology_rows) =
+        tokio::try_join!(user_fut, progress_fut, works_fut, anthology_fut)?;
+
+    let active_progress = progress_row.map(|p| ReadingProgressDto {
+        work_id: p.work_id,
+        work_slug: p.work_slug,
+        work_title: p.work_title,
+        philosopher_name: p.philosopher_name,
+        current_passage_id: p.current_passage_id,
+        section_ref: p.section_ref,
+        excerpt: p.excerpt,
+        progress_percent: p.progress_percent,
+        minutes_remaining: p.minutes_remaining,
+        status: p.status,
+    });
 
     let canonical_works = works_rows
         .into_iter()
@@ -135,28 +169,6 @@ pub async fn get_library(
             is_canonical: w.is_canonical,
         })
         .collect();
-
-    let anthology_rows = sqlx::query!(
-        r#"
-        SELECT
-            id,
-            slug,
-            title,
-            subtitle_meta,
-            description,
-            icon_key,
-            curated_count,
-            sort_order
-        FROM anthologies
-        WHERE (? IS NULL OR title LIKE ? ESCAPE '\\' OR subtitle_meta LIKE ? ESCAPE '\\')
-        ORDER BY sort_order ASC, id ASC
-        "#,
-        search_like,
-        search_like,
-        search_like
-    )
-    .fetch_all(&state.db)
-    .await?;
 
     let anthologies = anthology_rows
         .into_iter()
@@ -195,10 +207,10 @@ pub async fn get_work_reader(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Json<WorkReaderResponseDto>, AppError> {
-    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-
-    let work_row = sqlx::query!(
-        r#"
+    let user_fut = resolve_optional_user_or_guest(&state.db, &headers);
+    let work_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             w.id,
             w.slug,
@@ -216,11 +228,17 @@ pub async fn get_work_reader(
         WHERE w.slug = ?
         LIMIT 1
         "#,
-        slug
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Work '{slug}' not found")))?;
+            slug
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let ((user_id, _), maybe_work) = tokio::try_join!(user_fut, work_fut)?;
+
+    let work_row = maybe_work
+        .ok_or_else(|| AppError::NotFound(format!("Work '{slug}' not found")))?;
 
     let work = WorkCardDto {
         id: work_row.id,
@@ -236,8 +254,9 @@ pub async fn get_work_reader(
         is_canonical: work_row.is_canonical,
     };
 
-    let passage_rows = sqlx::query!(
-        r#"
+    let passages_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             pa.id,
             pa.work_id,
@@ -258,10 +277,43 @@ pub async fn get_work_reader(
         WHERE pa.work_id = ?
         ORDER BY pa.sequence_order ASC, pa.id ASC
         "#,
-        work.id
-    )
-    .fetch_all(&state.db)
-    .await?;
+            work.id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let progress_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            urp.work_id,
+            w.slug AS work_slug,
+            w.title AS work_title,
+            ph.name AS philosopher_name,
+            urp.current_passage_id,
+            pa.section_ref,
+            pa.excerpt,
+            urp.progress_percent,
+            urp.minutes_remaining,
+            urp.status
+        FROM user_reading_progress urp
+        INNER JOIN works w ON w.id = urp.work_id
+        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+        INNER JOIN passages pa ON pa.id = urp.current_passage_id
+        WHERE urp.user_id = ? AND urp.work_id = ?
+        LIMIT 1
+        "#,
+            user_id,
+            work.id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (passage_rows, progress_row) = tokio::try_join!(passages_fut, progress_fut)?;
 
     let passages = passage_rows
         .into_iter()
@@ -281,32 +333,6 @@ pub async fn get_work_reader(
             is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
-
-    let progress_row = sqlx::query!(
-        r#"
-        SELECT
-            urp.work_id,
-            w.slug AS work_slug,
-            w.title AS work_title,
-            ph.name AS philosopher_name,
-            urp.current_passage_id,
-            pa.section_ref,
-            pa.excerpt,
-            urp.progress_percent,
-            urp.minutes_remaining,
-            urp.status
-        FROM user_reading_progress urp
-        INNER JOIN works w ON w.id = urp.work_id
-        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
-        INNER JOIN passages pa ON pa.id = urp.current_passage_id
-        WHERE urp.user_id = ? AND urp.work_id = ?
-        LIMIT 1
-        "#,
-        user_id,
-        work.id
-    )
-    .fetch_optional(&state.db)
-    .await?;
 
     let active_progress = progress_row.map(|p| ReadingProgressDto {
         work_id: p.work_id,

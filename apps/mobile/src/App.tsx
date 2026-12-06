@@ -2,10 +2,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiHttpError,
   clearAuthToken,
+  getCachedAnthologyReader,
+  getCachedFigureDetail,
+  getCachedFigures,
+  getCachedLibrary,
   getCachedProfile,
+  getCachedQuotes,
+  getCachedToday,
+  getCachedWorkReader,
   hasAuthToken,
   setUnauthorizedListener,
   stoaApi,
+  warmUpApi,
 } from "./lib/api";
 import {
   buildSeedFigures,
@@ -27,9 +35,11 @@ import type {
   TabKey,
   TodayResponseDto,
   UpdateProfileRequest,
+  WorkCardDto,
 } from "./types/api";
 import { HeaderBar } from "./components/HeaderBar";
 import { BottomTabBar } from "./components/BottomTabBar";
+import { AllCanonicalWorksPage } from "./components/AllCanonicalWorksPage";
 import { PassageReaderSheet } from "./components/PassageReaderSheet";
 import { PhilosopherProfileSheet } from "./components/PhilosopherProfileSheet";
 import { ProfileSheet, type ProfileView } from "./components/ProfileSheet";
@@ -69,12 +79,26 @@ export function App({
   const [isAuthenticated, setIsAuthenticated] = useState(() => previewMode);
   const [syncNonce, setSyncNonce] = useState(0);
   const [dataSource, setDataSource] = useState<"connecting" | "live" | "seed">("connecting");
-  const autoRetriedRef = useRef(false);
+  const retryCountRef = useRef(0);
+  const lastFocusSyncRef = useRef(0);
+  const workRequestIdRef = useRef(0);
+  const prefetchedSlugsRef = useRef(new Set<string>());
 
-  const [todayData, setTodayData] = useState<TodayResponseDto>(() => buildSeedToday());
-  const [libraryData, setLibraryData] = useState<LibraryResponseDto>(() => buildSeedLibrary());
-  const [quotesData, setQuotesData] = useState<QuotesResponseDto>(() => buildSeedQuotes());
-  const [figuresData, setFiguresData] = useState<FiguresResponseDto>(() => buildSeedFigures());
+  const [todayData, setTodayData] = useState<TodayResponseDto>(
+    () => getCachedToday() ?? buildSeedToday()
+  );
+  const [libraryData, setLibraryData] = useState<LibraryResponseDto>(
+    () => getCachedLibrary() ?? buildSeedLibrary()
+  );
+  const [allWorksList, setAllWorksList] = useState<WorkCardDto[]>(
+    () => (getCachedLibrary() ?? buildSeedLibrary()).canonicalWorks
+  );
+  const [quotesData, setQuotesData] = useState<QuotesResponseDto>(
+    () => getCachedQuotes() ?? buildSeedQuotes()
+  );
+  const [figuresData, setFiguresData] = useState<FiguresResponseDto>(
+    () => getCachedFigures() ?? buildSeedFigures()
+  );
 
   const [libraryCategory, setLibraryCategory] = useState("ALL");
   const [libraryQuery, setLibraryQuery] = useState("");
@@ -89,18 +113,21 @@ export function App({
   const [figuresQuery, setFiguresQuery] = useState("");
   const debouncedFiguresQuery = useDebouncedValue(figuresQuery, 250);
 
+  const [allWorksOpen, setAllWorksOpen] = useState(false);
   const [readerSession, setReaderSession] = useState<ReaderSession | null>(null);
   const [figureDetail, setFigureDetail] = useState<PhilosopherDetailResponseDto | null>(null);
   const [wallpaperQuote, setWallpaperQuote] = useState<QuoteDto | null>(null);
 
   const [profileView, setProfileView] = useState<ProfileView | null>(null);
-  const [profileData, setProfileData] = useState<PractitionerProfileDto | null>(null);
+  const [profileData, setProfileData] = useState<PractitionerProfileDto | null>(() =>
+    getCachedProfile()
+  );
 
   const quotesSavedOnlyRef = useRef(quotesSavedOnly);
   quotesSavedOnlyRef.current = quotesSavedOnly;
 
   const hasModalOpen = Boolean(
-    readerSession || figureDetail || wallpaperQuote || profileView
+    readerSession || figureDetail || allWorksOpen || wallpaperQuote || profileView
   );
 
   // Sync unauthorized listener so expired tokens return cleanly to Auth gate
@@ -205,6 +232,8 @@ export function App({
         setReaderSession(null);
       } else if (figureDetail) {
         setFigureDetail(null);
+      } else if (allWorksOpen) {
+        setAllWorksOpen(false);
       } else if (profileView === "account") {
         setProfileView("settings");
       } else if (profileView === "settings") {
@@ -216,7 +245,7 @@ export function App({
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [wallpaperQuote, readerSession, figureDetail, profileView, previewMode]);
+  }, [wallpaperQuote, readerSession, figureDetail, allWorksOpen, profileView, previewMode]);
 
   const handleSelectTab = (tab: TabKey) => {
     setActiveTab(tab);
@@ -225,22 +254,58 @@ export function App({
 
   const recordSource = useCallback((source: "live" | "seed") => {
     setDataSource((prev) => {
-      if (source === "live") return "live";
+      if (source === "live") {
+        retryCountRef.current = 0;
+        return "live";
+      }
       return prev === "live" ? "live" : "seed";
     });
   }, []);
 
+  // Warm up API connection on app mount
   useEffect(() => {
-    if (dataSource !== "seed" || autoRetriedRef.current) return;
-    autoRetriedRef.current = true;
+    warmUpApi();
+  }, []);
+
+  // Re-sync live database automatically on focus, foreground resume, or reconnect
+  useEffect(() => {
+    if (!previewMode && !isAuthenticated) return;
+    const triggerSyncIfStale = () => {
+      const now = Date.now();
+      if (now - lastFocusSyncRef.current < 15_000) return;
+      lastFocusSyncRef.current = now;
+      setSyncNonce((n) => n + 1);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        triggerSyncIfStale();
+      }
+    };
+    window.addEventListener("focus", triggerSyncIfStale);
+    window.addEventListener("online", triggerSyncIfStale);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", triggerSyncIfStale);
+      window.removeEventListener("online", triggerSyncIfStale);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [previewMode, isAuthenticated]);
+
+  // Progressive retry when API is waking from cold start
+  useEffect(() => {
+    if (dataSource !== "seed" || retryCountRef.current >= 3) return;
+    const delays = [2000, 5000, 10000];
+    const delayMs = delays[retryCountRef.current] ?? 10000;
+    retryCountRef.current += 1;
     const timer = window.setTimeout(() => {
       setDataSource("connecting");
       setSyncNonce((n) => n + 1);
-    }, 4000);
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [dataSource]);
 
   const handleManualSync = () => {
+    retryCountRef.current = 0;
     setDataSource("connecting");
     setSyncNonce((n) => n + 1);
   };
@@ -268,6 +333,21 @@ export function App({
       .then((res) => {
         setLibraryData(res.data);
         recordSource(res.source);
+        if (libraryCategory === "ALL" && !debouncedLibraryQuery.trim()) {
+          setAllWorksList(res.data.canonicalWorks);
+        }
+        if (res.source === "live") {
+          const topSlugs = res.data.canonicalWorks
+            .slice(0, 4)
+            .map((w) => w.slug)
+            .filter((s) => !prefetchedSlugsRef.current.has(s));
+          if (topSlugs.length > 0) {
+            for (const s of topSlugs) prefetchedSlugsRef.current.add(s);
+            window.setTimeout(() => {
+              void stoaApi.prefetchWorkReaders(topSlugs);
+            }, 350);
+          }
+        }
       })
       .catch(() => {
         // Ignore aborts
@@ -326,18 +406,30 @@ export function App({
     return () => controller.abort();
   }, [previewMode, isAuthenticated, figuresEra, debouncedFiguresQuery, authVersion, syncNonce, recordSource]);
 
-  const openAuthPrompt = async () => {
+  const openAuthPrompt = () => {
     setProfileView("account");
-    if (!profileData) {
-      const res = await stoaApi.getProfile();
+    void stoaApi.getProfile().then((res) => {
       setProfileData(res.data);
-    }
+    });
   };
 
-  const handleOpenProfileSheet = async () => {
+  const handleOpenProfileSheet = () => {
     setProfileView("profile");
-    const res = await stoaApi.getProfile();
-    setProfileData(res.data);
+    void stoaApi.getProfile().then((res) => {
+      setProfileData(res.data);
+      if (res.source === "live" && !res.data.user.isGuest) {
+        setTodayData((prev) => ({
+          ...prev,
+          user: {
+            ...prev.user,
+            displayName: res.data.user.displayName,
+            stoicStateBadge: res.data.user.stoicStateBadge,
+            currentStreakDays: res.data.user.currentStreakDays,
+            longestStreakDays: res.data.user.longestStreakDays,
+          },
+        }));
+      }
+    });
   };
 
   const handleUpdateProfile = async (payload: UpdateProfileRequest) => {
@@ -400,33 +492,123 @@ export function App({
   };
 
   const handleOpenWork = async (workSlug: string, currentPassageId?: number) => {
-    const res = await stoaApi.getWorkReader(workSlug);
-    const { work, passages, activeProgress } = res.data;
-    const targetId = currentPassageId ?? activeProgress?.currentPassageId;
-    const idx = targetId ? Math.max(0, passages.findIndex((p) => p.id === targetId)) : 0;
+    const reqId = ++workRequestIdRef.current;
+    const cached = getCachedWorkReader(workSlug);
 
-    setReaderSession({
-      collectionTitle: work.title,
-      subtitle: work.philosopherName,
-      workId: work.id,
-      workSlug: work.slug,
-      isCompleted: activeProgress?.status === "COMPLETED",
-      passages,
-      initialIndex: idx,
-    });
+    if (cached) {
+      const targetId = currentPassageId ?? cached.activeProgress?.currentPassageId;
+      const idx = targetId
+        ? Math.max(0, cached.passages.findIndex((p) => p.id === targetId))
+        : 0;
+      setReaderSession({
+        collectionTitle: cached.work.title,
+        subtitle: cached.work.philosopherName,
+        workId: cached.work.id,
+        workSlug: cached.work.slug,
+        isCompleted: cached.activeProgress?.status === "COMPLETED",
+        isLoading: false,
+        passages: cached.passages,
+        initialIndex: idx,
+      });
+    } else {
+      const knownWork =
+        allWorksList.find((w) => w.slug === workSlug) ??
+        libraryData.canonicalWorks.find((w) => w.slug === workSlug);
+      const isProgressMatch = libraryData.activeProgress?.workSlug === workSlug;
+
+      setReaderSession({
+        collectionTitle:
+          knownWork?.title ??
+          (isProgressMatch ? libraryData.activeProgress?.workTitle : undefined) ??
+          "Loading Canonical Work...",
+        subtitle:
+          knownWork?.philosopherName ??
+          (isProgressMatch ? libraryData.activeProgress?.philosopherName : undefined),
+        workId: knownWork?.id ?? (isProgressMatch ? libraryData.activeProgress?.workId : undefined),
+        workSlug,
+        isCompleted:
+          isProgressMatch && libraryData.activeProgress?.status === "COMPLETED",
+        isLoading: true,
+        passages: [],
+        initialIndex: 0,
+      });
+    }
+
+    try {
+      const res = await stoaApi.getWorkReader(workSlug);
+      if (workRequestIdRef.current !== reqId) return;
+      const { work, passages, activeProgress } = res.data;
+      const targetId = currentPassageId ?? activeProgress?.currentPassageId;
+      const idx = targetId ? Math.max(0, passages.findIndex((p) => p.id === targetId)) : 0;
+
+      setReaderSession((prev) => {
+        if (!prev || prev.workSlug !== workSlug) return prev;
+        return {
+          collectionTitle: work.title,
+          subtitle: work.philosopherName,
+          workId: work.id,
+          workSlug: work.slug,
+          isCompleted: activeProgress?.status === "COMPLETED",
+          isLoading: false,
+          passages,
+          initialIndex: idx,
+        };
+      });
+    } catch {
+      if (workRequestIdRef.current !== reqId) return;
+      setReaderSession((prev) => (prev ? { ...prev, isLoading: false } : null));
+    }
   };
 
   const handleOpenAnthology = async (anthologySlug: string) => {
+    const cached = getCachedAnthologyReader(anthologySlug);
+    const knownAnthology = libraryData.anthologies.find((a) => a.slug === anthologySlug);
+    if (cached) {
+      setReaderSession({
+        collectionTitle: cached.anthology.title,
+        subtitle: `${cached.passages.length} curated passages`,
+        isLoading: false,
+        passages: cached.passages,
+        initialIndex: 0,
+      });
+    } else {
+      setReaderSession({
+        collectionTitle: knownAnthology?.title ?? "Thematic Anthology",
+        subtitle: knownAnthology?.subtitleMeta,
+        isLoading: true,
+        passages: [],
+        initialIndex: 0,
+      });
+    }
+
     const res = await stoaApi.getAnthologyReader(anthologySlug);
     setReaderSession({
       collectionTitle: res.data.anthology.title,
       subtitle: `${res.data.passages.length} curated passages`,
+      isLoading: false,
       passages: res.data.passages,
       initialIndex: 0,
     });
   };
 
   const handleOpenFigureProfile = async (philosopherSlug: string) => {
+    const cached = getCachedFigureDetail(philosopherSlug);
+    if (cached) {
+      setFigureDetail(cached);
+    } else {
+      const knownSage =
+        figuresData.masters.find((m) => m.slug === philosopherSlug) ??
+        (figuresData.spotlightSage?.slug === philosopherSlug ? figuresData.spotlightSage : null);
+      if (knownSage) {
+        setFigureDetail({
+          philosopher: knownSage,
+          works: allWorksList.filter((w) => w.philosopherId === knownSage.id),
+          passages: [],
+          quotes: quotesData.quotes.filter((q) => q.philosopherSlug === philosopherSlug),
+        });
+      }
+    }
+
     const res = await stoaApi.getFigureDetail(philosopherSlug);
     setFigureDetail(res.data);
   };
@@ -632,11 +814,13 @@ export function App({
         {activeTab === "library" && (
           <LibraryScreen
             data={libraryData}
+            totalCanonicalCount={allWorksList.length}
             selectedCategory={libraryCategory}
             searchQuery={libraryQuery}
             onSelectCategory={setLibraryCategory}
             onChangeSearch={setLibraryQuery}
             onOpenWork={handleOpenWork}
+            onOpenAllWorks={() => setAllWorksOpen(true)}
             onOpenAnthology={handleOpenAnthology}
             onDrawRandom={handleDrawRandomFragment}
           />
@@ -669,6 +853,17 @@ export function App({
       </main>
 
       <BottomTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
+
+      <AllCanonicalWorksPage
+        open={allWorksOpen}
+        previewMode={previewMode}
+        works={allWorksList}
+        categories={libraryData.categories}
+        initialCategory={libraryCategory}
+        initialQuery={libraryQuery}
+        onClose={() => setAllWorksOpen(false)}
+        onOpenWork={(slug) => void handleOpenWork(slug)}
+      />
 
       <PassageReaderSheet
         session={readerSession}

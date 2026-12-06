@@ -168,10 +168,10 @@ pub async fn get_figure_detail(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Json<PhilosopherDetailResponseDto>, AppError> {
-    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-
-    let p = sqlx::query!(
-        r#"
+    let user_fut = resolve_optional_user_or_guest(&state.db, &headers);
+    let philosopher_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             id,
             slug,
@@ -199,11 +199,15 @@ pub async fn get_figure_detail(
         WHERE slug = ?
         LIMIT 1
         "#,
-        slug
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound(format!("Philosopher '{slug}' not found")))?;
+            slug
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let ((user_id, _), maybe_p) = tokio::try_join!(user_fut, philosopher_fut)?;
+    let p = maybe_p.ok_or_else(|| AppError::NotFound(format!("Philosopher '{slug}' not found")))?;
 
     let philosopher = PhilosopherProfileDto {
         id: p.id,
@@ -230,8 +234,9 @@ pub async fn get_figure_detail(
         is_spotlight: p.is_spotlight,
     };
 
-    let work_rows = sqlx::query!(
-        r#"
+    let work_rows_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             w.id,
             w.slug,
@@ -249,30 +254,16 @@ pub async fn get_figure_detail(
         WHERE w.philosopher_id = ?
         ORDER BY w.is_canonical DESC, w.id ASC
         "#,
-        philosopher.id
-    )
-    .fetch_all(&state.db)
-    .await?;
+            philosopher.id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let works = work_rows
-        .into_iter()
-        .map(|w| WorkCardDto {
-            id: w.id,
-            slug: w.slug,
-            title: w.title,
-            philosopher_id: w.philosopher_id,
-            philosopher_name: w.philosopher_name,
-            work_type_badge: w.work_type_badge,
-            synopsis: w.synopsis,
-            category: w.category,
-            cover_theme: w.cover_theme,
-            total_passages: w.total_passages,
-            is_canonical: w.is_canonical,
-        })
-        .collect();
-
-    let passage_rows = sqlx::query!(
-        r#"
+    let passage_rows_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             pa.id,
             pa.work_id,
@@ -293,32 +284,16 @@ pub async fn get_figure_detail(
         WHERE w.philosopher_id = ?
         ORDER BY w.id ASC, pa.sequence_order ASC, pa.id ASC
         "#,
-        philosopher.id
-    )
-    .fetch_all(&state.db)
-    .await?;
+            philosopher.id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let passages = passage_rows
-        .into_iter()
-        .map(|pa| PassageDetailDto {
-            id: pa.id,
-            work_id: pa.work_id,
-            work_title: pa.work_title,
-            philosopher_name: pa.philosopher_name,
-            section_ref: pa.section_ref,
-            title: pa.title,
-            excerpt: pa.excerpt,
-            body_text: pa.body_text,
-            estimated_read_minutes: pa.estimated_read_minutes,
-            audio_duration_seconds: pa.audio_duration_seconds,
-            category: pa.category,
-            sequence_order: pa.sequence_order,
-            is_daily_discourse: pa.is_daily_discourse,
-        })
-        .collect();
-
-    let quote_tag_rows = sqlx::query!(
-        r#"
+    let quote_tag_rows_fut = async {
+        sqlx::query!(
+            r#"
         SELECT qt.quote_id, t.id, t.slug, t.name, t.category
         FROM quote_tags qt
         INNER JOIN quotes q ON q.id = qt.quote_id
@@ -326,23 +301,16 @@ pub async fn get_figure_detail(
         WHERE q.philosopher_id = ?
         ORDER BY t.id ASC
         "#,
-        philosopher.id
-    )
-    .fetch_all(&state.db)
-    .await?;
+            philosopher.id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let mut tags_by_quote: HashMap<u64, Vec<TagDto>> = HashMap::new();
-    for row in quote_tag_rows {
-        tags_by_quote.entry(row.quote_id).or_default().push(TagDto {
-            id: row.id,
-            slug: row.slug,
-            name: row.name,
-            category: row.category,
-        });
-    }
-
-    let quote_rows = sqlx::query!(
-        r#"
+    let quote_rows_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             q.id,
             q.philosopher_id,
@@ -365,11 +333,66 @@ pub async fn get_figure_detail(
         WHERE q.philosopher_id = ?
         ORDER BY q.favorites_count DESC, q.id ASC
         "#,
-        user_id,
-        philosopher.id
-    )
-    .fetch_all(&state.db)
-    .await?;
+            user_id,
+            philosopher.id
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (work_rows, passage_rows, quote_tag_rows, quote_rows) = tokio::try_join!(
+        work_rows_fut,
+        passage_rows_fut,
+        quote_tag_rows_fut,
+        quote_rows_fut
+    )?;
+
+    let works = work_rows
+        .into_iter()
+        .map(|w| WorkCardDto {
+            id: w.id,
+            slug: w.slug,
+            title: w.title,
+            philosopher_id: w.philosopher_id,
+            philosopher_name: w.philosopher_name,
+            work_type_badge: w.work_type_badge,
+            synopsis: w.synopsis,
+            category: w.category,
+            cover_theme: w.cover_theme,
+            total_passages: w.total_passages,
+            is_canonical: w.is_canonical,
+        })
+        .collect();
+
+    let passages = passage_rows
+        .into_iter()
+        .map(|pa| PassageDetailDto {
+            id: pa.id,
+            work_id: pa.work_id,
+            work_title: pa.work_title,
+            philosopher_name: pa.philosopher_name,
+            section_ref: pa.section_ref,
+            title: pa.title,
+            excerpt: pa.excerpt,
+            body_text: pa.body_text,
+            estimated_read_minutes: pa.estimated_read_minutes,
+            audio_duration_seconds: pa.audio_duration_seconds,
+            category: pa.category,
+            sequence_order: pa.sequence_order,
+            is_daily_discourse: pa.is_daily_discourse,
+        })
+        .collect();
+
+    let mut tags_by_quote: HashMap<u64, Vec<TagDto>> = HashMap::new();
+    for row in quote_tag_rows {
+        tags_by_quote.entry(row.quote_id).or_default().push(TagDto {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            category: row.category,
+        });
+    }
 
     let quotes = quote_rows
         .into_iter()

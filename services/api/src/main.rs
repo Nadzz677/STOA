@@ -59,7 +59,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     tracing::info!("Connecting to MySQL database...");
     let pool = MySqlPoolOptions::new()
-        .max_connections(10)
+        .min_connections(2)
+        .max_connections(16)
+        .acquire_timeout(std::time::Duration::from_secs(10))
+        .idle_timeout(std::time::Duration::from_secs(300))
+        .test_before_acquire(false)
         .after_connect(|conn, _meta| {
             Box::pin(async move {
                 sqlx::query("SET time_zone = '+00:00'").execute(conn).await?;

@@ -17,11 +17,13 @@ import { WorkCoverIllustration } from "../components/ClassicalArtwork";
 
 interface LibraryScreenProps {
   data: LibraryResponseDto;
+  totalCanonicalCount?: number;
   selectedCategory: string;
   searchQuery: string;
   onSelectCategory: (cat: string) => void;
   onChangeSearch: (q: string) => void;
   onOpenWork: (workSlug: string, currentPassageId?: number) => void;
+  onOpenAllWorks: () => void;
   onOpenAnthology: (anthologySlug: string) => void;
   onDrawRandom: () => void;
 }
@@ -35,16 +37,20 @@ const ANTHOLOGY_ICONS: Record<string, React.ComponentType<{ className?: string }
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   data,
+  totalCanonicalCount,
   selectedCategory,
   searchQuery,
   onSelectCategory,
   onChangeSearch,
   onOpenWork,
+  onOpenAllWorks,
   onOpenAnthology,
   onDrawRandom,
 }) => {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const hasActiveFilter = selectedCategory !== "ALL";
+  const featuredCanonicalWorks = data.canonicalWorks.slice(0, 4);
+  const fullWorkCount = Math.max(data.canonicalWorks.length, totalCanonicalCount ?? 0);
 
   return (
     <div className="space-y-6">
@@ -195,7 +201,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </section>
       )}
 
-      {/* Canonical Works 2x2 Grid */}
+      {/* Canonical Works 2x2 Grid (Top 4 Featured) */}
       <section>
         <div className="mb-3 flex items-end justify-between">
           <div>
@@ -209,10 +215,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => {
-              onSelectCategory("ALL");
-              onChangeSearch("");
-            }}
+            onClick={onOpenAllWorks}
             className="text-[10px] font-bold tracking-[0.1em] text-bronze uppercase"
           >
             SEE ALL
@@ -224,41 +227,63 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             No canonical works matched the selected theme or search query.
           </div>
         ) : (
-        <div className="grid grid-cols-2 gap-3">
-          {data.canonicalWorks.map((work) => (
-            <article
-              key={work.id}
-              className="flex flex-col justify-between rounded-2xl border border-stone-border bg-surface p-3 shadow-[0_2px_8px_rgba(35,31,27,0.03)]"
+        <>
+          <div className="grid grid-cols-2 gap-3">
+            {featuredCanonicalWorks.map((work) => (
+              <article
+                key={work.id}
+                className="flex flex-col justify-between rounded-2xl border border-stone-border bg-surface p-3 shadow-[0_2px_8px_rgba(35,31,27,0.03)]"
+              >
+                <div>
+                  <div className="relative">
+                    <WorkCoverIllustration theme={work.coverTheme} />
+                    <span className="absolute top-2 left-2 rounded-md bg-surface/95 px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs">
+                      {work.workTypeBadge}
+                    </span>
+                  </div>
+                  <div className="mt-2.5 text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
+                    {work.philosopherName}
+                  </div>
+                  <h3 className="mt-0.5 font-serif text-[17px] leading-snug font-medium text-ink">
+                    {work.title}
+                  </h3>
+                  <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-ink-muted">
+                    {work.synopsis}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenWork(work.slug)}
+                  className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.08em] text-bronze uppercase hover:text-bronze-hover"
+                >
+                  OPEN SCROLL
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </article>
+            ))}
+          </div>
+
+          {fullWorkCount > 4 && (
+            <button
+              type="button"
+              onClick={onOpenAllWorks}
+              className="mt-3.5 flex w-full items-center justify-between rounded-2xl border border-stone-border bg-surface px-4 py-3.5 text-left shadow-[0_2px_8px_rgba(35,31,27,0.03)] transition hover:border-bronze"
             >
               <div>
-                <div className="relative">
-                  <WorkCoverIllustration theme={work.coverTheme} />
-                  <span className="absolute top-2 left-2 rounded-md bg-surface/95 px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-ink uppercase shadow-2xs">
-                    {work.workTypeBadge}
-                  </span>
+                <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+                  EXPLORE COMPLETE ARCHIVE
                 </div>
-                <div className="mt-2.5 text-[9px] font-bold tracking-[0.1em] text-bronze uppercase">
-                  {work.philosopherName}
+                <div className="mt-0.5 font-serif text-base font-medium text-ink">
+                  View All {fullWorkCount} Canonical Works
                 </div>
-                <h3 className="mt-0.5 font-serif text-[17px] leading-snug font-medium text-ink">
-                  {work.title}
-                </h3>
-                <p className="mt-1 line-clamp-3 text-[11px] leading-relaxed text-ink-muted">
-                  {work.synopsis}
-                </p>
               </div>
-
-              <button
-                type="button"
-                onClick={() => onOpenWork(work.slug)}
-                className="mt-3 inline-flex items-center gap-1 text-[10px] font-bold tracking-[0.08em] text-bronze uppercase hover:text-bronze-hover"
-              >
-                OPEN SCROLL
-                <ArrowRight className="h-3 w-3" />
-              </button>
-            </article>
-          ))}
-        </div>
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-terracotta-wash text-bronze">
+                <ArrowRight className="h-4 w-4" />
+              </span>
+            </button>
+          )}
+        </>
         )}
       </section>
 

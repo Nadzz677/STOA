@@ -128,7 +128,58 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
     return days;
   }, [profile?.recentActivityDates]);
 
-  if (!view || !profile) return null;
+  if (!view) return null;
+
+  const pageTitle =
+    view === "profile" ? "Profile" : view === "settings" ? "Settings" : "Account";
+
+  const handleBack = () => {
+    if (view === "account") onNavigate("settings");
+    else if (view === "settings") onNavigate("profile");
+    else onNavigate(null);
+  };
+
+  if (!profile) {
+    return (
+      <div
+        className={`fixed right-0 bottom-0 left-0 z-40 overflow-y-auto overscroll-contain bg-parchment text-ink ${
+          previewMode ? "top-12" : "top-0"
+        }`}
+        role="dialog"
+        aria-modal="true"
+        aria-label={pageTitle}
+      >
+        <header
+          className={`sticky top-0 z-20 border-b border-stone-border bg-parchment/95 px-4 pb-3 backdrop-blur-sm ${
+            previewMode ? "pt-3" : "pt-[max(env(safe-area-inset-top),2.25rem)] sm:pt-3"
+          }`}
+        >
+          <div className="mx-auto flex max-w-md items-center justify-between">
+            <button
+              type="button"
+              onClick={handleBack}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-stone-border bg-surface px-3 py-1.5 text-xs font-semibold text-ink-secondary transition hover:border-bronze hover:text-ink"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              Back
+            </button>
+            <h1 className="font-serif text-lg font-medium tracking-[0.04em] text-ink">
+              {pageTitle}
+            </h1>
+            <div className="w-[68px]" aria-hidden="true" />
+          </div>
+        </header>
+        <div className="mx-auto max-w-md space-y-4 px-4 pt-5 pb-14 animate-pulse">
+          <div className="h-36 rounded-2xl border border-stone-border bg-surface/80" />
+          <div className="grid grid-cols-2 gap-3">
+            <div className="h-24 rounded-2xl border border-stone-border bg-surface/80" />
+            <div className="h-24 rounded-2xl border border-stone-border bg-surface/80" />
+          </div>
+          <div className="h-48 rounded-2xl border border-stone-border bg-surface/80" />
+        </div>
+      </div>
+    );
+  }
 
   const { user, stats, rankProgress } = profile;
 
@@ -190,15 +241,6 @@ export const ProfileSheet: React.FC<ProfileSheetProps> = ({
     } finally {
       setAuthBusy(false);
     }
-  };
-
-  const pageTitle =
-    view === "profile" ? "Profile" : view === "settings" ? "Settings" : "Account";
-
-  const handleBack = () => {
-    if (view === "account") onNavigate("settings");
-    else if (view === "settings") onNavigate("profile");
-    else onNavigate(null);
   };
 
   return (

@@ -41,6 +41,7 @@ import {
   applyStagedToday,
   applyStagedWorkReader,
 } from "./previewOverlay";
+import { CACHE_KEYS, clearUserCaches, readCache, writeCache } from "./cache";
 
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "");
@@ -106,6 +107,43 @@ export function clearAuthToken(): void {
   } catch {
     // Ignore storage errors
   }
+  clearUserCaches();
+}
+
+export function warmUpApi(): void {
+  try {
+    void fetch(`${API_BASE_URL}/health`, { method: "GET" }).catch(() => {});
+  } catch {
+    // Ignore warm-up errors
+  }
+}
+
+export function getCachedToday(): TodayResponseDto | null {
+  return readCache<TodayResponseDto>(CACHE_KEYS.today);
+}
+
+export function getCachedLibrary(): LibraryResponseDto | null {
+  return readCache<LibraryResponseDto>(CACHE_KEYS.library);
+}
+
+export function getCachedQuotes(): QuotesResponseDto | null {
+  return readCache<QuotesResponseDto>(CACHE_KEYS.quotes);
+}
+
+export function getCachedFigures(): FiguresResponseDto | null {
+  return readCache<FiguresResponseDto>(CACHE_KEYS.figures);
+}
+
+export function getCachedWorkReader(slug: string): WorkReaderResponseDto | null {
+  return readCache<WorkReaderResponseDto>(CACHE_KEYS.work(slug));
+}
+
+export function getCachedAnthologyReader(slug: string): AnthologyReaderResponseDto | null {
+  return readCache<AnthologyReaderResponseDto>(CACHE_KEYS.anthology(slug));
+}
+
+export function getCachedFigureDetail(slug: string): PhilosopherDetailResponseDto | null {
+  return readCache<PhilosopherDetailResponseDto>(CACHE_KEYS.figure(slug));
 }
 
 export class ApiHttpError extends Error {
@@ -193,10 +231,12 @@ export const stoaApi = {
   async getToday(signal?: AbortSignal): Promise<ApiResult<TodayResponseDto>> {
     try {
       const data = await fetchPublicGetWithGuestRetry<TodayResponseDto>(`/api/today`, signal);
+      writeCache(CACHE_KEYS.today, data);
       return { data: applyStagedToday(data), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
-      return { data: buildSeedToday(), source: "seed" };
+      const cached = getCachedToday();
+      return { data: cached ? applyStagedToday(cached) : buildSeedToday(), source: "seed" };
     }
   },
 
@@ -275,9 +315,18 @@ export const stoaApi = {
         `/api/library${qs ? `?${qs}` : ""}`,
         signal
       );
+      if (!qs) {
+        writeCache(CACHE_KEYS.library, data);
+      }
       return { data: applyStagedLibrary(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
+      if (!qs) {
+        const cached = getCachedLibrary();
+        if (cached) {
+          return { data: applyStagedLibrary(cached, params), source: "seed" };
+        }
+      }
       return { data: buildSeedLibrary(params?.category, params?.q), source: "seed" };
     }
   },
@@ -287,11 +336,30 @@ export const stoaApi = {
       const data = await fetchPublicGetWithGuestRetry<WorkReaderResponseDto>(
         `/api/works/${encodeURIComponent(slug)}`
       );
+      writeCache(CACHE_KEYS.work(slug), data);
       return { data: applyStagedWorkReader(data), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
-      return { data: buildSeedWorkReader(slug), source: "seed" };
+      const cached = getCachedWorkReader(slug);
+      return {
+        data: cached ? applyStagedWorkReader(cached) : buildSeedWorkReader(slug),
+        source: "seed",
+      };
     }
+  },
+
+  async prefetchWorkReaders(slugs: string[]): Promise<void> {
+    const uncached = slugs.filter((s) => !readCache<WorkReaderResponseDto>(CACHE_KEYS.work(s)));
+    if (uncached.length === 0) return;
+    await Promise.allSettled(
+      uncached.slice(0, 4).map((slug) =>
+        fetchPublicGetWithGuestRetry<WorkReaderResponseDto>(
+          `/api/works/${encodeURIComponent(slug)}`
+        ).then((data) => {
+          writeCache(CACHE_KEYS.work(slug), data);
+        })
+      )
+    );
   },
 
   async getAnthologyReader(slug: string): Promise<ApiResult<AnthologyReaderResponseDto>> {
@@ -299,10 +367,12 @@ export const stoaApi = {
       const data = await fetchPublicGetWithGuestRetry<AnthologyReaderResponseDto>(
         `/api/anthologies/${encodeURIComponent(slug)}`
       );
+      writeCache(CACHE_KEYS.anthology(slug), data);
       return { data, source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
-      return { data: buildSeedAnthologyReader(slug), source: "seed" };
+      const cached = getCachedAnthologyReader(slug);
+      return { data: cached ?? buildSeedAnthologyReader(slug), source: "seed" };
     }
   },
 
@@ -381,9 +451,18 @@ export const stoaApi = {
         `/api/quotes${qs ? `?${qs}` : ""}`,
         signal
       );
+      if (!qs || qs === "mode=trending") {
+        writeCache(CACHE_KEYS.quotes, data);
+      }
       return { data: applyStagedQuotes(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
+      if (!qs || qs === "mode=trending") {
+        const cached = getCachedQuotes();
+        if (cached) {
+          return { data: applyStagedQuotes(cached, params), source: "seed" };
+        }
+      }
       return { data: buildSeedQuotes(params), source: "seed" };
     }
   },
@@ -441,9 +520,18 @@ export const stoaApi = {
         `/api/figures${qs ? `?${qs}` : ""}`,
         signal
       );
+      if (!qs) {
+        writeCache(CACHE_KEYS.figures, data);
+      }
       return { data: applyStagedFigures(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
+      if (!qs) {
+        const cached = getCachedFigures();
+        if (cached) {
+          return { data: applyStagedFigures(cached, params), source: "seed" };
+        }
+      }
       return { data: buildSeedFigures(params?.era, params?.q), source: "seed" };
     }
   },
@@ -453,10 +541,12 @@ export const stoaApi = {
       const data = await fetchPublicGetWithGuestRetry<PhilosopherDetailResponseDto>(
         `/api/figures/${encodeURIComponent(slug)}`
       );
+      writeCache(CACHE_KEYS.figure(slug), data);
       return { data, source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
-      return { data: buildSeedFigureDetail(slug), source: "seed" };
+      const cached = getCachedFigureDetail(slug);
+      return { data: cached ?? buildSeedFigureDetail(slug), source: "seed" };
     }
   },
 

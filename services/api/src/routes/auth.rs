@@ -131,60 +131,91 @@ pub async fn load_practitioner_profile(
     user_id: u64,
     is_guest: bool,
 ) -> Result<PractitionerProfileDto, AppError> {
-    let user = fetch_practitioner_user(db, user_id, is_guest).await?;
+    let user_fut = fetch_practitioner_user(db, user_id, is_guest);
 
-    let journal_count = sqlx::query!(
-        r#"SELECT COUNT(*) AS "count!: i64" FROM journal_entries WHERE user_id = ?"#,
-        user_id
-    )
-    .fetch_one(db)
-    .await?;
+    let journal_fut = async {
+        sqlx::query!(
+            r#"SELECT COUNT(*) AS "count!: i64" FROM journal_entries WHERE user_id = ?"#,
+            user_id
+        )
+        .fetch_one(db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let saved_quotes_count = sqlx::query!(
-        r#"
+    let saved_quotes_fut = async {
+        sqlx::query!(
+            r#"
         SELECT COUNT(*) AS "count!: i64"
         FROM user_favorite_quotes
         WHERE user_id = ? AND is_bookmarked = TRUE
         "#,
-        user_id
-    )
-    .fetch_one(db)
-    .await?;
+            user_id
+        )
+        .fetch_one(db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let in_progress_count = sqlx::query!(
-        r#"
+    let in_progress_fut = async {
+        sqlx::query!(
+            r#"
         SELECT COUNT(*) AS "count!: i64"
         FROM user_reading_progress
         WHERE user_id = ? AND status = 'IN_PROGRESS'
         "#,
-        user_id
-    )
-    .fetch_one(db)
-    .await?;
+            user_id
+        )
+        .fetch_one(db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let completed_count = sqlx::query!(
-        r#"
+    let completed_fut = async {
+        sqlx::query!(
+            r#"
         SELECT COUNT(*) AS "count!: i64"
         FROM user_reading_progress
         WHERE user_id = ? AND status = 'COMPLETED'
         "#,
-        user_id
-    )
-    .fetch_one(db)
-    .await?;
+            user_id
+        )
+        .fetch_one(db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let date_rows = sqlx::query!(
-        r#"
+    let dates_fut = async {
+        sqlx::query!(
+            r#"
         SELECT DISTINCT entry_date
         FROM journal_entries
         WHERE user_id = ?
         ORDER BY entry_date DESC
         LIMIT 14
         "#,
-        user_id
-    )
-    .fetch_all(db)
-    .await?;
+            user_id
+        )
+        .fetch_all(db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (
+        user,
+        journal_count,
+        saved_quotes_count,
+        in_progress_count,
+        completed_count,
+        date_rows,
+    ) = tokio::try_join!(
+        user_fut,
+        journal_fut,
+        saved_quotes_fut,
+        in_progress_fut,
+        completed_fut,
+        dates_fut
+    )?;
 
     let recent_activity_dates = date_rows
         .into_iter()

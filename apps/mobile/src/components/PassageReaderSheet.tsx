@@ -30,7 +30,7 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
   useEffect(() => {
     setCompleted(Boolean(session?.isCompleted));
     setMarkError(null);
-    if (session && scrollContainerRef.current) {
+    if (session && scrollContainerRef.current && session.isLoading !== true) {
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [session]);
@@ -44,14 +44,15 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [session, onClose]);
 
-  if (!session || session.passages.length === 0) return null;
+  if (!session || (session.passages.length === 0 && !session.isLoading)) return null;
 
   const total = session.passages.length;
-  const lastPassage = session.passages[total - 1] ?? session.passages[0];
-  const targetWorkId = session.workId ?? lastPassage.workId;
+  const lastPassage = total > 0 ? session.passages[total - 1] ?? session.passages[0] : null;
+  const targetWorkId = session.workId ?? lastPassage?.workId;
+  const showSkeleton = Boolean(session.isLoading && total === 0);
 
   const handleMarkComplete = async () => {
-    if (!targetWorkId || !onMarkComplete || markingComplete) return;
+    if (!targetWorkId || !lastPassage || !onMarkComplete || markingComplete) return;
     setMarkingComplete(true);
     setMarkError(null);
     try {
@@ -67,7 +68,7 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
   return (
     <div
       ref={scrollContainerRef}
-      className={`fixed right-0 bottom-0 left-0 z-40 overflow-y-auto overscroll-contain bg-parchment text-ink ${
+      className={`fixed right-0 bottom-0 left-0 z-50 overflow-y-auto overscroll-contain bg-parchment text-ink ${
         previewMode ? "top-12" : "top-0"
       }`}
       role="dialog"
@@ -113,12 +114,16 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
         <div className="border-b border-stone-border pb-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
-              {session.subtitle || lastPassage.philosopherName}
+              {session.subtitle || lastPassage?.philosopherName || "STOIC CANON"}
             </span>
             <div className="flex items-center gap-1.5">
               <span className="inline-flex items-center gap-1 rounded-full bg-stone-recessed px-2.5 py-0.5 text-[10px] font-semibold text-ink-secondary">
                 <BookOpen className="h-3 w-3 text-bronze" />
-                {total === 1 ? "Canonical Passage" : `${total} Passages`}
+                {showSkeleton
+                  ? "Loading Scroll"
+                  : total === 1
+                    ? "Canonical Passage"
+                    : `${total} Passages`}
               </span>
               {completed && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-800 uppercase">
@@ -134,33 +139,53 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
           </h1>
         </div>
 
-        {/* Continuous Whole-Work Passages */}
-        <div className="mt-6 space-y-8">
-          {session.passages.map((passage, idx) => (
-            <article
-              key={passage.id}
-              className={idx > 0 ? "border-t border-stone-border/75 pt-7" : ""}
-            >
-              <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
-                {passage.sectionRef}
-              </div>
-              <h2 className="mt-1 font-serif text-xl leading-snug font-medium text-ink">
-                {passage.title}
-              </h2>
-
-              <div
-                className={`mt-3.5 space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}
+        {/* Continuous Whole-Work Passages or Instant Skeleton */}
+        {showSkeleton ? (
+          <div className="mt-6 space-y-6 animate-pulse" aria-label="Loading work passages">
+            <div className="space-y-3">
+              <div className="h-3 w-32 rounded-full bg-stone-recessed" />
+              <div className="h-6 w-3/4 rounded-lg bg-stone-recessed" />
+              <div className="h-4 w-full rounded bg-stone-recessed/80" />
+              <div className="h-4 w-11/12 rounded bg-stone-recessed/80" />
+              <div className="h-4 w-5/6 rounded bg-stone-recessed/80" />
+            </div>
+            <div className="space-y-3 border-t border-stone-border/75 pt-6">
+              <div className="h-3 w-28 rounded-full bg-stone-recessed" />
+              <div className="h-6 w-2/3 rounded-lg bg-stone-recessed" />
+              <div className="h-4 w-full rounded bg-stone-recessed/80" />
+              <div className="h-4 w-10/12 rounded bg-stone-recessed/80" />
+              <div className="h-4 w-4/5 rounded bg-stone-recessed/80" />
+            </div>
+          </div>
+        ) : (
+          <div className="mt-6 space-y-8">
+            {session.passages.map((passage, idx) => (
+              <article
+                key={passage.id}
+                className={idx > 0 ? "border-t border-stone-border/75 pt-7" : ""}
               >
-                {passage.bodyText.split(/\r?\n\r?\n/).map((para, pIdx) => (
-                  <p key={pIdx}>{para}</p>
-                ))}
-              </div>
-            </article>
-          ))}
-        </div>
+                <div className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
+                  {passage.sectionRef}
+                </div>
+                <h2 className="mt-1 font-serif text-xl leading-snug font-medium text-ink">
+                  {passage.title}
+                </h2>
+
+                <div
+                  className={`mt-3.5 space-y-4 font-serif leading-relaxed text-ink ${FONT_SIZES[fontScale]}`}
+                >
+                  {passage.bodyText.split(/\r?\n\r?\n/).map((para, pIdx) => (
+                    <p key={pIdx}>{para}</p>
+                  ))}
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
 
         {/* Completion Action */}
-        <section className="mt-10 rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
+        {!showSkeleton && (
+          <section className="mt-10 rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
           {completed ? (
             <div className="space-y-3 text-center">
               <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
@@ -212,6 +237,7 @@ export const PassageReaderSheet: React.FC<PassageReaderSheetProps> = ({
             </div>
           )}
         </section>
+        )}
       </main>
     </div>
   );
