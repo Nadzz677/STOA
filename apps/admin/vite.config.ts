@@ -12,12 +12,16 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
+    dedupe: ["react", "react-dom"],
     alias: {
       "@stoa-mobile-app": resolve(__dirname, "../mobile/src/App.tsx"),
       "@tauri-apps/plugin-notification": resolve(
         __dirname,
         "./src/lib/tauriNotificationStub.ts"
       ),
+      react: resolve(__dirname, "./node_modules/react"),
+      "react-dom": resolve(__dirname, "./node_modules/react-dom"),
+      "lucide-react": resolve(__dirname, "./node_modules/lucide-react"),
     },
   },
   server: {
