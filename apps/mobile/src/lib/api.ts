@@ -34,6 +34,13 @@ import {
   SEED_USER,
   SEED_WORKS,
 } from "./mockSeed";
+import {
+  applyStagedFigures,
+  applyStagedLibrary,
+  applyStagedQuotes,
+  applyStagedToday,
+  applyStagedWorkReader,
+} from "./previewOverlay";
 
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "");
@@ -162,7 +169,7 @@ export const stoaApi = {
   async getToday(signal?: AbortSignal): Promise<ApiResult<TodayResponseDto>> {
     try {
       const data = await fetchPublicGetWithGuestRetry<TodayResponseDto>(`/api/today`, signal);
-      return { data, source: "live" };
+      return { data: applyStagedToday(data), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedToday(), source: "seed" };
@@ -244,7 +251,7 @@ export const stoaApi = {
         `/api/library${qs ? `?${qs}` : ""}`,
         signal
       );
-      return { data, source: "live" };
+      return { data: applyStagedLibrary(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedLibrary(params?.category, params?.q), source: "seed" };
@@ -256,7 +263,7 @@ export const stoaApi = {
       const data = await fetchPublicGetWithGuestRetry<WorkReaderResponseDto>(
         `/api/works/${encodeURIComponent(slug)}`
       );
-      return { data, source: "live" };
+      return { data: applyStagedWorkReader(data), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedWorkReader(slug), source: "seed" };
@@ -350,7 +357,7 @@ export const stoaApi = {
         `/api/quotes${qs ? `?${qs}` : ""}`,
         signal
       );
-      return { data, source: "live" };
+      return { data: applyStagedQuotes(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedQuotes(params), source: "seed" };
@@ -410,7 +417,7 @@ export const stoaApi = {
         `/api/figures${qs ? `?${qs}` : ""}`,
         signal
       );
-      return { data, source: "live" };
+      return { data: applyStagedFigures(data, params), source: "live" };
     } catch (err) {
       if (!isNetworkFailure(err)) throw err;
       return { data: buildSeedFigures(params?.era, params?.q), source: "seed" };

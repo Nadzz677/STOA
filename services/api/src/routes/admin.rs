@@ -1,18 +1,20 @@
 use std::collections::{HashMap, HashSet};
 
 use axum::{
-    extract::{Path, State},
+    extract::{Extension, Path, State},
     Json,
 };
 use chrono::{Duration, NaiveDate, Utc};
 use sqlx::MySqlPool;
 
 use crate::{
+    audit::{record_audit_log, AdminActor},
     error::{map_db_error, AppError},
     models::{
         admin::{
-            AdminDashboardResponseDto, AdminMetricsDto, AdminTagDto, CreateTagRequest,
-            DailyCurationDto, DeleteResponseDto, UpsertAnthologyRequest, UpsertCurationRequest,
+            AdminDashboardResponseDto, AdminMetricsDto, AdminTagDto, AuditLogEntryDto,
+            CreateTagRequest, DailyCurationDto, DeleteResponseDto, PublishStagedResponseDto,
+            StageChangeRequest, StagedChangeDto, UpsertAnthologyRequest, UpsertCurationRequest,
             UpsertPassageRequest, UpsertPhilosopherRequest, UpsertQuoteRequest, UpsertWorkRequest,
         },
         common::{PassageDetailDto, QuoteDto, TagDto},
@@ -584,6 +586,7 @@ async fn fetch_curation_by_id(db: &MySqlPool, id: u64) -> Result<DailyCurationDt
 
 pub async fn create_curation(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertCurationRequest>,
 ) -> Result<Json<DailyCurationDto>, AppError> {
     let publish_date = NaiveDate::parse_from_str(payload.publish_date.trim(), "%Y-%m-%d")
@@ -628,13 +631,25 @@ pub async fn create_curation(
     .await
     .map_err(|err| map_db_error(err, "A curation for that publish date already exists"))?;
 
-    Ok(Json(
-        fetch_curation_by_id(&state.db, res.last_insert_id()).await?,
-    ))
+    let created = fetch_curation_by_id(&state.db, res.last_insert_id()).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("CURATION"),
+        Some(created.id),
+        &format!("Created Day {} curation ({})", created.day_number, created.publish_date),
+        Some(&created.discourse_title),
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_curation(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertCurationRequest>,
 ) -> Result<Json<DailyCurationDto>, AppError> {
@@ -696,11 +711,25 @@ pub async fn update_curation(
     .await
     .map_err(|err| map_db_error(err, "A curation for that publish date already exists"))?;
 
-    Ok(Json(fetch_curation_by_id(&state.db, id).await?))
+    let updated = fetch_curation_by_id(&state.db, id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("CURATION"),
+        Some(id),
+        &format!("Updated Day {} curation ({})", updated.day_number, updated.status),
+        Some(&updated.discourse_title),
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 pub async fn delete_curation(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM daily_curations WHERE id = ?"#, id)
@@ -709,6 +738,18 @@ pub async fn delete_curation(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Curation {id} not found")));
     }
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("CURATION"),
+        Some(id),
+        &format!("Deleted curation #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -755,6 +796,7 @@ async fn fetch_work_by_id(db: &MySqlPool, id: u64) -> Result<WorkCardDto, AppErr
 
 pub async fn create_work(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertWorkRequest>,
 ) -> Result<Json<WorkCardDto>, AppError> {
     let title = require_trimmed(&payload.title, "title", 180)?;
@@ -786,13 +828,25 @@ pub async fn create_work(
     .map_err(|err| map_db_error(err, "A work with that slug already exists"))?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_work_by_id(&state.db, res.last_insert_id())
-        .await
-        .map(Json)
+    let created = fetch_work_by_id(&state.db, res.last_insert_id()).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("WORK"),
+        Some(created.id),
+        &format!("Created work '{}'", created.title),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_work(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertWorkRequest>,
 ) -> Result<Json<WorkCardDto>, AppError> {
@@ -838,11 +892,25 @@ pub async fn update_work(
     .map_err(|err| map_db_error(err, "A work with that slug already exists"))?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_work_by_id(&state.db, id).await.map(Json)
+    let updated = fetch_work_by_id(&state.db, id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("WORK"),
+        Some(id),
+        &format!("Updated work '{}'", updated.title),
+        None,
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 pub async fn delete_work(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM works WHERE id = ?"#, id)
@@ -852,11 +920,24 @@ pub async fn delete_work(
         return Err(AppError::NotFound(format!("Work {id} not found")));
     }
     sync_archive_display_counts(&state.db).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("WORK"),
+        Some(id),
+        &format!("Deleted work #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
 pub async fn create_quote(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertQuoteRequest>,
 ) -> Result<Json<QuoteDto>, AppError> {
     let virtue = validate_virtue(&payload.virtue)?;
@@ -913,11 +994,25 @@ pub async fn create_quote(
     tx.commit().await?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_quote_by_id(&state.db, quote_id).await.map(Json)
+    let created = fetch_quote_by_id(&state.db, quote_id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("QUOTE"),
+        Some(created.id),
+        &format!("Created quote ({})", created.citation),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_quote(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertQuoteRequest>,
 ) -> Result<Json<QuoteDto>, AppError> {
@@ -991,7 +1086,20 @@ pub async fn update_quote(
     tx.commit().await?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_quote_by_id(&state.db, id).await.map(Json)
+    let updated = fetch_quote_by_id(&state.db, id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("QUOTE"),
+        Some(id),
+        &format!("Updated quote ({})", updated.citation),
+        None,
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 async fn fetch_quote_by_id(db: &MySqlPool, id: u64) -> Result<QuoteDto, AppError> {
@@ -1066,6 +1174,7 @@ async fn fetch_quote_by_id(db: &MySqlPool, id: u64) -> Result<QuoteDto, AppError
 
 pub async fn delete_quote(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM quotes WHERE id = ?"#, id)
@@ -1075,11 +1184,24 @@ pub async fn delete_quote(
         return Err(AppError::NotFound(format!("Quote {id} not found")));
     }
     sync_archive_display_counts(&state.db).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("QUOTE"),
+        Some(id),
+        &format!("Deleted quote #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
 pub async fn create_passage(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertPassageRequest>,
 ) -> Result<Json<PassageDetailDto>, AppError> {
     let section_ref = require_trimmed(&payload.section_ref, "sectionRef", 120)?;
@@ -1111,13 +1233,25 @@ pub async fn create_passage(
     .map_err(|err| map_db_error(err, "Duplicate passage"))?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_passage_by_id(&state.db, res.last_insert_id())
-        .await
-        .map(Json)
+    let created = fetch_passage_by_id(&state.db, res.last_insert_id()).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("PASSAGE"),
+        Some(created.id),
+        &format!("Created passage '{}'", created.title),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_passage(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertPassageRequest>,
 ) -> Result<Json<PassageDetailDto>, AppError> {
@@ -1164,7 +1298,20 @@ pub async fn update_passage(
     .map_err(|err| map_db_error(err, "Duplicate passage"))?;
 
     sync_archive_display_counts(&state.db).await?;
-    fetch_passage_by_id(&state.db, id).await.map(Json)
+    let updated = fetch_passage_by_id(&state.db, id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("PASSAGE"),
+        Some(id),
+        &format!("Updated passage '{}'", updated.title),
+        None,
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 async fn fetch_passage_by_id(db: &MySqlPool, id: u64) -> Result<PassageDetailDto, AppError> {
@@ -1215,6 +1362,7 @@ async fn fetch_passage_by_id(db: &MySqlPool, id: u64) -> Result<PassageDetailDto
 
 pub async fn delete_passage(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM passages WHERE id = ?"#, id)
@@ -1224,11 +1372,24 @@ pub async fn delete_passage(
         return Err(AppError::NotFound(format!("Passage {id} not found")));
     }
     sync_archive_display_counts(&state.db).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("PASSAGE"),
+        Some(id),
+        &format!("Deleted passage #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
 pub async fn create_philosopher(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertPhilosopherRequest>,
 ) -> Result<Json<PhilosopherProfileDto>, AppError> {
     let era = payload.era.trim().to_uppercase();
@@ -1304,13 +1465,25 @@ pub async fn create_philosopher(
     .map_err(|err| map_db_error(err, "A philosopher with that slug already exists"))?;
     tx.commit().await?;
 
-    fetch_philosopher_by_id(&state.db, res.last_insert_id())
-        .await
-        .map(Json)
+    let created = fetch_philosopher_by_id(&state.db, res.last_insert_id()).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("PHILOSOPHER"),
+        Some(created.id),
+        &format!("Created sage '{}'", created.name),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_philosopher(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertPhilosopherRequest>,
 ) -> Result<Json<PhilosopherProfileDto>, AppError> {
@@ -1410,7 +1583,20 @@ pub async fn update_philosopher(
     .map_err(|err| map_db_error(err, "A philosopher with that slug already exists"))?;
 
     tx.commit().await?;
-    fetch_philosopher_by_id(&state.db, id).await.map(Json)
+    let updated = fetch_philosopher_by_id(&state.db, id).await?;
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("PHILOSOPHER"),
+        Some(id),
+        &format!("Updated sage '{}'", updated.name),
+        None,
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 async fn fetch_philosopher_by_id(
@@ -1464,6 +1650,7 @@ async fn fetch_philosopher_by_id(
 
 pub async fn delete_philosopher(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM philosophers WHERE id = ?"#, id)
@@ -1472,11 +1659,24 @@ pub async fn delete_philosopher(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Philosopher {id} not found")));
     }
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("PHILOSOPHER"),
+        Some(id),
+        &format!("Deleted sage #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
 pub async fn create_anthology(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<UpsertAnthologyRequest>,
 ) -> Result<Json<AnthologyCardDto>, AppError> {
     let title = require_trimmed(&payload.title, "title", 160)?;
@@ -1516,7 +1716,7 @@ pub async fn create_anthology(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(Json(AnthologyCardDto {
+    let created = AnthologyCardDto {
         id: row.id,
         slug: row.slug,
         title: row.title,
@@ -1525,11 +1725,25 @@ pub async fn create_anthology(
         icon_key: row.icon_key,
         curated_count: row.curated_count,
         sort_order: row.sort_order,
-    }))
+    };
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("ANTHOLOGY"),
+        Some(created.id),
+        &format!("Created anthology '{}'", created.title),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn update_anthology(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
     Json(payload): Json<UpsertAnthologyRequest>,
 ) -> Result<Json<AnthologyCardDto>, AppError> {
@@ -1583,7 +1797,7 @@ pub async fn update_anthology(
     .fetch_one(&state.db)
     .await?;
 
-    Ok(Json(AnthologyCardDto {
+    let updated = AnthologyCardDto {
         id: row.id,
         slug: row.slug,
         title: row.title,
@@ -1592,11 +1806,25 @@ pub async fn update_anthology(
         icon_key: row.icon_key,
         curated_count: row.curated_count,
         sort_order: row.sort_order,
-    }))
+    };
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "UPDATE",
+        "CONTENT",
+        Some("ANTHOLOGY"),
+        Some(id),
+        &format!("Updated anthology '{}'", updated.title),
+        None,
+    )
+    .await;
+    Ok(Json(updated))
 }
 
 pub async fn delete_anthology(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM anthologies WHERE id = ?"#, id)
@@ -1605,11 +1833,24 @@ pub async fn delete_anthology(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Anthology {id} not found")));
     }
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("ANTHOLOGY"),
+        Some(id),
+        &format!("Deleted anthology #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
 pub async fn create_tag(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Json(payload): Json<CreateTagRequest>,
 ) -> Result<Json<AdminTagDto>, AppError> {
     let raw_name = payload.name.trim().trim_start_matches('#');
@@ -1632,17 +1873,31 @@ pub async fn create_tag(
     .await
     .map_err(|err| map_db_error(err, "Tag already exists"))?;
 
-    Ok(Json(AdminTagDto {
+    let created = AdminTagDto {
         id: res.last_insert_id(),
         slug,
         name,
         category,
         usage_count: 0,
-    }))
+    };
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "CREATE",
+        "CONTENT",
+        Some("TAG"),
+        Some(created.id),
+        &format!("Created tag '#{}'", created.name),
+        None,
+    )
+    .await;
+    Ok(Json(created))
 }
 
 pub async fn delete_tag(
     State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
     Path(id): Path<u64>,
 ) -> Result<Json<DeleteResponseDto>, AppError> {
     let res = sqlx::query!(r#"DELETE FROM tags WHERE id = ?"#, id)
@@ -1651,5 +1906,591 @@ pub async fn delete_tag(
     if res.rows_affected() == 0 {
         return Err(AppError::NotFound(format!("Tag {id} not found")));
     }
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DELETE",
+        "CONTENT",
+        Some("TAG"),
+        Some(id),
+        &format!("Deleted tag #{id}"),
+        None,
+    )
+    .await;
     Ok(Json(DeleteResponseDto { ok: true }))
+}
+
+pub async fn get_audit_logs(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<AuditLogEntryDto>>, AppError> {
+    type AuditRow = (
+        u64,
+        Option<u64>,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<u64>,
+        String,
+        Option<String>,
+        String,
+    );
+
+    let rows: Vec<AuditRow> = sqlx::query_as(
+        r#"
+        SELECT
+            id,
+            actor_user_id,
+            actor_label,
+            action,
+            category,
+            entity_type,
+            entity_id,
+            summary,
+            details,
+            DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at
+        FROM admin_audit_logs
+        ORDER BY id DESC
+        LIMIT 200
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let entries = rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                actor_user_id,
+                actor_label,
+                action,
+                category,
+                entity_type,
+                entity_id,
+                summary,
+                details,
+                created_at,
+            )| AuditLogEntryDto {
+                id,
+                actor_user_id,
+                actor_label,
+                action,
+                category,
+                entity_type,
+                entity_id,
+                summary,
+                details,
+                created_at,
+            },
+        )
+        .collect();
+
+    Ok(Json(entries))
+}
+
+pub async fn get_staged_changes(
+    State(state): State<AppState>,
+) -> Result<Json<Vec<StagedChangeDto>>, AppError> {
+    type StagedRow = (
+        u64,
+        Option<u64>,
+        String,
+        String,
+        String,
+        Option<u64>,
+        String,
+        Option<String>,
+        String,
+        String,
+    );
+
+    let rows: Vec<StagedRow> = sqlx::query_as(
+        r#"
+        SELECT
+            id,
+            actor_user_id,
+            actor_label,
+            entity_type,
+            action,
+            target_id,
+            summary,
+            payload_json,
+            status,
+            DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at
+        FROM admin_staged_changes
+        WHERE status = 'PENDING'
+        ORDER BY id ASC
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    let items = rows
+        .into_iter()
+        .map(
+            |(
+                id,
+                actor_user_id,
+                actor_label,
+                entity_type,
+                action,
+                target_id,
+                summary,
+                payload_json,
+                status,
+                created_at,
+            )| StagedChangeDto {
+                id,
+                actor_user_id,
+                actor_label,
+                entity_type,
+                action,
+                target_id,
+                summary,
+                payload: payload_json
+                    .as_deref()
+                    .and_then(|s| serde_json::from_str(s).ok())
+                    .unwrap_or(serde_json::Value::Null),
+                status,
+                created_at,
+            },
+        )
+        .collect();
+
+    Ok(Json(items))
+}
+
+pub async fn create_staged_change(
+    State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
+    Json(payload): Json<StageChangeRequest>,
+) -> Result<Json<StagedChangeDto>, AppError> {
+    let entity_type = payload.entity_type.trim().to_uppercase();
+    if !matches!(
+        entity_type.as_str(),
+        "CURATION" | "WORK" | "PASSAGE" | "QUOTE" | "PHILOSOPHER" | "ANTHOLOGY" | "TAG"
+    ) {
+        return Err(AppError::BadRequest(
+            "entityType must be CURATION, WORK, PASSAGE, QUOTE, PHILOSOPHER, ANTHOLOGY, or TAG"
+                .to_string(),
+        ));
+    }
+
+    let action = payload.action.trim().to_uppercase();
+    if !matches!(action.as_str(), "CREATE" | "UPDATE" | "DELETE") {
+        return Err(AppError::BadRequest(
+            "action must be CREATE, UPDATE, or DELETE".to_string(),
+        ));
+    }
+
+    let summary = require_trimmed(&payload.summary, "summary", 255)?;
+    let payload_value = payload.payload.unwrap_or(serde_json::Value::Null);
+    let payload_json = if payload_value.is_null() {
+        None
+    } else {
+        Some(serde_json::to_string(&payload_value).map_err(|_| {
+            AppError::BadRequest("Failed to serialize staged change payload".to_string())
+        })?)
+    };
+
+    let res = sqlx::query(
+        r#"
+        INSERT INTO admin_staged_changes (
+            actor_user_id, actor_label, entity_type, action,
+            target_id, summary, payload_json, status
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING')
+        "#,
+    )
+    .bind(actor.user_id)
+    .bind(&actor.label)
+    .bind(&entity_type)
+    .bind(&action)
+    .bind(payload.target_id)
+    .bind(&summary)
+    .bind(payload_json)
+    .execute(&state.db)
+    .await?;
+
+    let staged_id = res.last_insert_id();
+
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "STAGE_CHANGE",
+        "PUBLISHING",
+        Some(&entity_type),
+        payload.target_id,
+        &format!("Staged {action}: {summary}"),
+        None,
+    )
+    .await;
+
+    let row: (
+        u64,
+        Option<u64>,
+        String,
+        String,
+        String,
+        Option<u64>,
+        String,
+        Option<String>,
+        String,
+        String,
+    ) = sqlx::query_as(
+        r#"
+        SELECT
+            id,
+            actor_user_id,
+            actor_label,
+            entity_type,
+            action,
+            target_id,
+            summary,
+            payload_json,
+            status,
+            DATE_FORMAT(created_at, '%Y-%m-%dT%H:%i:%sZ') AS created_at
+        FROM admin_staged_changes
+        WHERE id = ?
+        LIMIT 1
+        "#,
+    )
+    .bind(staged_id)
+    .fetch_one(&state.db)
+    .await?;
+
+    Ok(Json(StagedChangeDto {
+        id: row.0,
+        actor_user_id: row.1,
+        actor_label: row.2,
+        entity_type: row.3,
+        action: row.4,
+        target_id: row.5,
+        summary: row.6,
+        payload: row
+            .7
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or(serde_json::Value::Null),
+        status: row.8,
+        created_at: row.9,
+    }))
+}
+
+pub async fn discard_staged_change(
+    State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
+    Path(id): Path<u64>,
+) -> Result<Json<DeleteResponseDto>, AppError> {
+    let existing: Option<(String, String)> = sqlx::query_as(
+        r#"
+        SELECT entity_type, summary
+        FROM admin_staged_changes
+        WHERE id = ? AND status = 'PENDING'
+        LIMIT 1
+        "#,
+    )
+    .bind(id)
+    .fetch_optional(&state.db)
+    .await?;
+
+    let Some((entity_type, summary)) = existing else {
+        return Err(AppError::NotFound(format!("Pending staged change {id} not found")));
+    };
+
+    sqlx::query(
+        r#"
+        UPDATE admin_staged_changes
+        SET status = 'DISCARDED'
+        WHERE id = ? AND status = 'PENDING'
+        "#,
+    )
+    .bind(id)
+    .execute(&state.db)
+    .await?;
+
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "DISCARD_STAGED",
+        "PUBLISHING",
+        Some(&entity_type),
+        Some(id),
+        &format!("Discarded staged change: {summary}"),
+        None,
+    )
+    .await;
+
+    Ok(Json(DeleteResponseDto { ok: true }))
+}
+
+pub async fn discard_all_staged_changes(
+    State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
+) -> Result<Json<DeleteResponseDto>, AppError> {
+    let res = sqlx::query(
+        r#"
+        UPDATE admin_staged_changes
+        SET status = 'DISCARDED'
+        WHERE status = 'PENDING'
+        "#,
+    )
+    .execute(&state.db)
+    .await?;
+
+    if res.rows_affected() > 0 {
+        record_audit_log(
+            &state.db,
+            Some(actor.user_id),
+            &actor.label,
+            "DISCARD_STAGED",
+            "PUBLISHING",
+            None,
+            None,
+            &format!("Discarded {} pending staged change(s)", res.rows_affected()),
+            None,
+        )
+        .await;
+    }
+
+    Ok(Json(DeleteResponseDto { ok: true }))
+}
+
+fn parse_staged_payload<T: serde::de::DeserializeOwned>(
+    payload_json: Option<&str>,
+    entity_type: &str,
+) -> Result<T, AppError> {
+    let raw = payload_json.ok_or_else(|| {
+        AppError::BadRequest(format!("Missing payload for staged {entity_type} change"))
+    })?;
+    serde_json::from_str::<T>(raw).map_err(|err| {
+        AppError::BadRequest(format!(
+            "Invalid payload for staged {entity_type} change: {err}"
+        ))
+    })
+}
+
+pub async fn publish_staged_changes(
+    State(state): State<AppState>,
+    Extension(actor): Extension<AdminActor>,
+) -> Result<Json<PublishStagedResponseDto>, AppError> {
+    let pending: Vec<(u64, String, String, Option<u64>, String, Option<String>)> = sqlx::query_as(
+        r#"
+        SELECT id, entity_type, action, target_id, summary, payload_json
+        FROM admin_staged_changes
+        WHERE status = 'PENDING'
+        ORDER BY id ASC
+        "#,
+    )
+    .fetch_all(&state.db)
+    .await?;
+
+    if pending.is_empty() {
+        return Ok(Json(PublishStagedResponseDto { published_count: 0 }));
+    }
+
+    let mut published_count: u32 = 0;
+
+    for (staged_id, entity_type, action, target_id, _summary, payload_json) in pending {
+        let payload_ref = payload_json.as_deref();
+        match (entity_type.as_str(), action.as_str()) {
+            ("CURATION", "CREATE") => {
+                let req: UpsertCurationRequest = parse_staged_payload(payload_ref, "CURATION")?;
+                let _ = create_curation(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("CURATION", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged CURATION update".to_string())
+                })?;
+                let req: UpsertCurationRequest = parse_staged_payload(payload_ref, "CURATION")?;
+                let _ = update_curation(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("CURATION", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged CURATION delete".to_string())
+                })?;
+                let _ = delete_curation(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            ("WORK", "CREATE") => {
+                let req: UpsertWorkRequest = parse_staged_payload(payload_ref, "WORK")?;
+                let _ = create_work(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("WORK", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged WORK update".to_string())
+                })?;
+                let req: UpsertWorkRequest = parse_staged_payload(payload_ref, "WORK")?;
+                let _ = update_work(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("WORK", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged WORK delete".to_string())
+                })?;
+                let _ = delete_work(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            ("PASSAGE", "CREATE") => {
+                let req: UpsertPassageRequest = parse_staged_payload(payload_ref, "PASSAGE")?;
+                let _ = create_passage(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("PASSAGE", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged PASSAGE update".to_string())
+                })?;
+                let req: UpsertPassageRequest = parse_staged_payload(payload_ref, "PASSAGE")?;
+                let _ = update_passage(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("PASSAGE", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged PASSAGE delete".to_string())
+                })?;
+                let _ = delete_passage(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            ("QUOTE", "CREATE") => {
+                let req: UpsertQuoteRequest = parse_staged_payload(payload_ref, "QUOTE")?;
+                let _ = create_quote(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("QUOTE", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged QUOTE update".to_string())
+                })?;
+                let req: UpsertQuoteRequest = parse_staged_payload(payload_ref, "QUOTE")?;
+                let _ = update_quote(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("QUOTE", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged QUOTE delete".to_string())
+                })?;
+                let _ = delete_quote(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            ("PHILOSOPHER", "CREATE") => {
+                let req: UpsertPhilosopherRequest =
+                    parse_staged_payload(payload_ref, "PHILOSOPHER")?;
+                let _ = create_philosopher(State(state.clone()), Extension(actor.clone()), Json(req))
+                    .await?;
+            }
+            ("PHILOSOPHER", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Missing targetId for staged PHILOSOPHER update".to_string(),
+                    )
+                })?;
+                let req: UpsertPhilosopherRequest =
+                    parse_staged_payload(payload_ref, "PHILOSOPHER")?;
+                let _ = update_philosopher(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("PHILOSOPHER", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Missing targetId for staged PHILOSOPHER delete".to_string(),
+                    )
+                })?;
+                let _ = delete_philosopher(State(state.clone()), Extension(actor.clone()), Path(id))
+                    .await?;
+            }
+            ("ANTHOLOGY", "CREATE") => {
+                let req: UpsertAnthologyRequest = parse_staged_payload(payload_ref, "ANTHOLOGY")?;
+                let _ = create_anthology(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("ANTHOLOGY", "UPDATE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Missing targetId for staged ANTHOLOGY update".to_string(),
+                    )
+                })?;
+                let req: UpsertAnthologyRequest = parse_staged_payload(payload_ref, "ANTHOLOGY")?;
+                let _ = update_anthology(
+                    State(state.clone()),
+                    Extension(actor.clone()),
+                    Path(id),
+                    Json(req),
+                )
+                .await?;
+            }
+            ("ANTHOLOGY", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest(
+                        "Missing targetId for staged ANTHOLOGY delete".to_string(),
+                    )
+                })?;
+                let _ = delete_anthology(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            ("TAG", "CREATE") => {
+                let req: CreateTagRequest = parse_staged_payload(payload_ref, "TAG")?;
+                let _ = create_tag(State(state.clone()), Extension(actor.clone()), Json(req)).await?;
+            }
+            ("TAG", "DELETE") => {
+                let id = target_id.ok_or_else(|| {
+                    AppError::BadRequest("Missing targetId for staged TAG delete".to_string())
+                })?;
+                let _ = delete_tag(State(state.clone()), Extension(actor.clone()), Path(id)).await?;
+            }
+            _ => {
+                return Err(AppError::BadRequest(format!(
+                    "Unsupported staged operation: {entity_type} {action}"
+                )));
+            }
+        }
+
+        sqlx::query(
+            r#"
+            UPDATE admin_staged_changes
+            SET status = 'PUBLISHED', published_at = UTC_TIMESTAMP()
+            WHERE id = ?
+            "#,
+        )
+        .bind(staged_id)
+        .execute(&state.db)
+        .await?;
+
+        published_count += 1;
+    }
+
+    record_audit_log(
+        &state.db,
+        Some(actor.user_id),
+        &actor.label,
+        "PUBLISH_STAGED",
+        "PUBLISHING",
+        None,
+        None,
+        &format!("Published {published_count} staged change(s) live"),
+        None,
+    )
+    .await;
+
+    Ok(Json(PublishStagedResponseDto { published_count }))
 }

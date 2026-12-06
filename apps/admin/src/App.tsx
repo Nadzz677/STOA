@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BookOpen,
   CalendarDays,
+  Clock,
   Compass,
   Landmark,
   Layers,
@@ -11,18 +12,23 @@ import {
   Plus,
   Quote,
   RefreshCw,
+  Rocket,
   Search,
+  ShieldCheck,
   Smartphone,
   Tags,
   Users,
   X,
 } from "lucide-react";
+import { setPreviewStagedChanges } from "@stoa-mobile-preview-overlay";
 import { AdminAuthError, adminApi, getAdminToken } from "./lib/api";
 import type {
   AdminAuthUser,
   AdminDashboardResponseDto,
   AdminSection,
+  AuditLogEntryDto,
   CreateTagRequest,
+  StagedChangeDto,
   UpsertAnthologyRequest,
   UpsertCurationRequest,
   UpsertPassageRequest,
@@ -32,6 +38,8 @@ import type {
 } from "./types/admin";
 import { CurationWorkspace } from "./components/CurationWorkspace";
 import { CatalogWorkspaces } from "./components/CatalogWorkspaces";
+import { AuditLogWorkspace } from "./components/AuditLogWorkspace";
+import { StagedChangesDrawer } from "./components/StagedChangesDrawer";
 
 const StoaLiveApp = lazy(() => import("@stoa-mobile-app"));
 
@@ -43,6 +51,7 @@ const SECTION_TITLES: Record<AdminSection, string> = {
   philosophers: "Stoic Sages",
   anthologies: "Thematic Anthologies",
   tags: "Virtue & Theme Tags",
+  audit: "Security & Audit Log",
 };
 
 type HealthStatus = "connecting" | "connected" | "offline";
@@ -57,6 +66,10 @@ export function App() {
 
   const [section, setSection] = useState<AdminSection>("curations");
   const [data, setData] = useState<AdminDashboardResponseDto | null>(null);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntryDto[]>([]);
+  const [stagedChanges, setStagedChanges] = useState<StagedChangeDto[]>([]);
+  const [stagedDrawerOpen, setStagedDrawerOpen] = useState(false);
+  const [publishBusy, setPublishBusy] = useState(false);
   const [healthStatus, setHealthStatus] = useState<HealthStatus>("connecting");
   const [apiVersion, setApiVersion] = useState("0.1.0");
   const [searchQuery, setSearchQuery] = useState("");
@@ -107,6 +120,10 @@ export function App() {
   };
 
   useEffect(() => {
+    setPreviewStagedChanges(stagedChanges);
+  }, [stagedChanges]);
+
+  useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
@@ -117,9 +134,15 @@ export function App() {
   const loadAll = useCallback(async () => {
     setHealthStatus("connecting");
     try {
-      const overview = await adminApi.getOverview();
+      const [overview, staged, logs] = await Promise.all([
+        adminApi.getOverview(),
+        adminApi.getStagedChanges(),
+        adminApi.getAuditLogs(),
+      ]);
       setHealthStatus("connected");
       setData(overview);
+      setStagedChanges(staged);
+      setAuditLogs(logs);
       setErrorBanner(null);
       setSelectedCurationId((prev) => {
         if (prev === "new") return "new";
@@ -139,6 +162,8 @@ export function App() {
       if (err instanceof AdminAuthError) {
         setAuthUser(null);
         setData(null);
+        setStagedChanges([]);
+        setAuditLogs([]);
         setLoginError(err.message);
         return;
       }
@@ -202,6 +227,13 @@ export function App() {
     await adminApi.logout();
     setAuthUser(null);
     setData(null);
+    setStagedChanges([]);
+    setAuditLogs([]);
+    setPreviewStagedChanges([]);
+    setPreviewMode(false);
+    if (window.location.pathname === "/preview") {
+      window.history.pushState({}, "", "/");
+    }
     setErrorBanner(null);
     setLoginError(null);
   };
@@ -223,7 +255,7 @@ export function App() {
   }
 
   const handleNewEntry = () => {
-    if (section === "curations" || section === "overview") {
+    if (section === "curations" || section === "overview" || section === "audit") {
       setSection("curations");
       setSelectedCurationId("new");
       return;
@@ -232,121 +264,249 @@ export function App() {
   };
 
   const handleSaveCuration = async (id: number | "new", payload: UpsertCurationRequest) => {
-    const saved = await runMutation(() =>
-      id === "new"
-        ? adminApi.createCuration(payload)
-        : adminApi.updateCuration(id, payload)
+    const isNew = id === "new" || id < 0;
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "CURATION",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} Day ${payload.dayNumber} curation (${payload.publishDate})`,
+        payload,
+      })
     );
     await loadAll();
-    setSelectedCurationId(saved.id);
-    showToast(`Saved Day ${saved.dayNumber} to MySQL`);
+    showToast(
+      `Staged Day ${payload.dayNumber} curation — preview in Live App or click Push Live Data`
+    );
   };
 
   const handleDeleteCuration = async (id: number) => {
-    await runMutation(() => adminApi.deleteCuration(id));
-    setSelectedCurationId(null);
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "CURATION",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete curation #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Curation deleted from MySQL");
+    showToast("Staged curation deletion — click Push Live Data to apply");
   };
 
   const handleSaveWork = async (id: number | "new", payload: UpsertWorkRequest): Promise<number> => {
-    const saved = await runMutation(() =>
-      id === "new" ? adminApi.createWork(payload) : adminApi.updateWork(id, payload)
+    const isNew = id === "new" || id < 0;
+    const staged = await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "WORK",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} work "${payload.title}"`,
+        payload,
+      })
     );
     await loadAll();
-    showToast(`Work "${saved.title}" saved to MySQL`);
-    return saved.id;
+    showToast(`Staged work "${payload.title}" — preview or Push Live Data`);
+    return isNew ? -staged.id : id;
   };
 
   const handleDeleteWork = async (id: number) => {
-    await runMutation(() => adminApi.deleteWork(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "WORK",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete work #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Canonical work deleted");
+    showToast("Staged work deletion — click Push Live Data to apply");
   };
 
   const handleSaveQuote = async (id: number | "new", payload: UpsertQuoteRequest): Promise<number> => {
-    const saved = await runMutation(() =>
-      id === "new" ? adminApi.createQuote(payload) : adminApi.updateQuote(id, payload)
+    const isNew = id === "new" || id < 0;
+    const staged = await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "QUOTE",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} quote (${payload.citation})`,
+        payload,
+      })
     );
     await loadAll();
-    showToast("Quote saved to MySQL");
-    return saved.id;
+    showToast(`Staged quote (${payload.citation}) — preview or Push Live Data`);
+    return isNew ? -staged.id : id;
   };
 
   const handleDeleteQuote = async (id: number) => {
-    await runMutation(() => adminApi.deleteQuote(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "QUOTE",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete quote #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Quote deleted");
+    showToast("Staged quote deletion — click Push Live Data to apply");
   };
 
   const handleSavePassage = async (
     id: number | "new",
     payload: UpsertPassageRequest
   ): Promise<number> => {
-    const saved = await runMutation(() =>
-      id === "new" ? adminApi.createPassage(payload) : adminApi.updatePassage(id, payload)
+    const isNew = id === "new" || id < 0;
+    const staged = await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "PASSAGE",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} passage "${payload.title}"`,
+        payload,
+      })
     );
     await loadAll();
-    showToast("Passage saved to MySQL");
-    return saved.id;
+    showToast(`Staged passage "${payload.title}" — preview or Push Live Data`);
+    return isNew ? -staged.id : id;
   };
 
   const handleDeletePassage = async (id: number) => {
-    await runMutation(() => adminApi.deletePassage(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "PASSAGE",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete passage #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Passage deleted");
+    showToast("Staged passage deletion — click Push Live Data to apply");
   };
 
   const handleSavePhilosopher = async (
     id: number | "new",
     payload: UpsertPhilosopherRequest
   ): Promise<number> => {
-    const saved = await runMutation(() =>
-      id === "new"
-        ? adminApi.createPhilosopher(payload)
-        : adminApi.updatePhilosopher(id, payload)
+    const isNew = id === "new" || id < 0;
+    const staged = await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "PHILOSOPHER",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} sage "${payload.name}"`,
+        payload,
+      })
     );
     await loadAll();
-    showToast(`Sage "${saved.name}" saved to MySQL`);
-    return saved.id;
+    showToast(`Staged sage "${payload.name}" — preview or Push Live Data`);
+    return isNew ? -staged.id : id;
   };
 
   const handleDeletePhilosopher = async (id: number) => {
-    await runMutation(() => adminApi.deletePhilosopher(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "PHILOSOPHER",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete sage #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Philosopher deleted");
+    showToast("Staged sage deletion — click Push Live Data to apply");
   };
 
   const handleSaveAnthology = async (
     id: number | "new",
     payload: UpsertAnthologyRequest
   ): Promise<number> => {
-    const saved = await runMutation(() =>
-      id === "new"
-        ? adminApi.createAnthology(payload)
-        : adminApi.updateAnthology(id, payload)
+    const isNew = id === "new" || id < 0;
+    const staged = await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "ANTHOLOGY",
+        action: isNew ? "CREATE" : "UPDATE",
+        targetId: isNew ? null : id,
+        summary: `${isNew ? "New" : "Edit"} anthology "${payload.title}"`,
+        payload,
+      })
     );
     await loadAll();
-    showToast(`Anthology "${saved.title}" saved to MySQL`);
-    return saved.id;
+    showToast(`Staged anthology "${payload.title}" — preview or Push Live Data`);
+    return isNew ? -staged.id : id;
   };
 
   const handleDeleteAnthology = async (id: number) => {
-    await runMutation(() => adminApi.deleteAnthology(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "ANTHOLOGY",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete anthology #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Anthology deleted");
+    showToast("Staged anthology deletion — click Push Live Data to apply");
   };
 
   const handleCreateTag = async (payload: CreateTagRequest) => {
-    await runMutation(() => adminApi.createTag(payload));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "TAG",
+        action: "CREATE",
+        targetId: null,
+        summary: `New tag "#${payload.name}"`,
+        payload,
+      })
+    );
     await loadAll();
-    showToast("Tag created in MySQL");
+    showToast(`Staged tag "#${payload.name}" — preview or Push Live Data`);
   };
 
   const handleDeleteTag = async (id: number) => {
-    await runMutation(() => adminApi.deleteTag(id));
+    await runMutation(() =>
+      adminApi.stageChange({
+        entityType: "TAG",
+        action: "DELETE",
+        targetId: id,
+        summary: `Delete tag #${id}`,
+        payload: null,
+      })
+    );
     await loadAll();
-    showToast("Tag removed");
+    showToast("Staged tag removal — click Push Live Data to apply");
+  };
+
+  const handleDiscardStaged = async (id: number) => {
+    await runMutation(() => adminApi.discardStagedChange(id));
+    await loadAll();
+    setPreviewReloadNonce((n) => n + 1);
+    showToast("Discarded staged change");
+  };
+
+  const handleDiscardAllStaged = async () => {
+    await runMutation(() => adminApi.discardAllStaged());
+    await loadAll();
+    setPreviewReloadNonce((n) => n + 1);
+    showToast("Cleared all pending staged changes");
+  };
+
+  const handlePublishStaged = async () => {
+    if (stagedChanges.length === 0 || publishBusy) return;
+    setPublishBusy(true);
+    try {
+      const res = await runMutation(() => adminApi.publishStagedChanges());
+      await loadAll();
+      setStagedDrawerOpen(false);
+      setPreviewReloadNonce((n) => n + 1);
+      showToast(`Pushed ${res.publishedCount} staged change(s) live to MySQL!`);
+    } finally {
+      setPublishBusy(false);
+    }
   };
 
   if (authChecking) {
@@ -442,16 +602,43 @@ export function App() {
             <span className="truncate text-[11px] font-semibold tracking-[0.14em] uppercase">
               STOA APP LIVE PREVIEW
             </span>
+            {stagedChanges.length > 0 && (
+              <span className="hidden rounded-full border border-amber-300/40 bg-amber-400/20 px-2.5 py-0.5 text-[10px] font-semibold text-amber-200 sm:inline-flex">
+                {stagedChanges.length} Staged Previewed
+              </span>
+            )}
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {stagedChanges.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setStagedDrawerOpen(true)}
+                  className="hidden items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-[#F3ECDC] transition hover:bg-white/20 sm:inline-flex"
+                >
+                  <Clock className="h-3 w-3" />
+                  Staged ({stagedChanges.length})
+                </button>
+                <button
+                  type="button"
+                  disabled={publishBusy}
+                  onClick={handlePublishStaged}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-amber-400 px-3 py-1 text-[11px] font-semibold text-[#1b1507] transition hover:bg-amber-300 disabled:opacity-60"
+                >
+                  <Rocket className="h-3 w-3" />
+                  {publishBusy ? "Pushing..." : "Push Live Data"}
+                </button>
+              </>
+            )}
+
             <button
               type="button"
               onClick={() => setPreviewReloadNonce((n) => n + 1)}
               className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/10 px-3 py-1 text-[11px] font-semibold text-[#F3ECDC] transition hover:bg-white/20"
             >
               <RefreshCw className="h-3 w-3" />
-              Refresh Data
+              Refresh
             </button>
 
             <button
@@ -474,6 +661,17 @@ export function App() {
         >
           <StoaLiveApp key={previewReloadNonce} previewMode />
         </Suspense>
+
+        <StagedChangesDrawer
+          open={stagedDrawerOpen}
+          items={stagedChanges}
+          busy={publishBusy}
+          onClose={() => setStagedDrawerOpen(false)}
+          onDiscardOne={handleDiscardStaged}
+          onDiscardAll={handleDiscardAllStaged}
+          onPreviewLiveApp={() => {}}
+          onPublishAll={handlePublishStaged}
+        />
       </div>
     );
   }
@@ -506,6 +704,12 @@ export function App() {
     },
     { key: "anthologies", label: "Thematic Anthologies", icon: Layers },
     { key: "tags", label: "Virtue & Theme Tags", icon: Tags },
+    {
+      key: "audit",
+      label: "Audit Log",
+      icon: ShieldCheck,
+      badge: auditLogs.length > 0 ? auditLogs.length : undefined,
+    },
   ];
 
   const initials = authUser.displayName
@@ -633,6 +837,31 @@ export function App() {
 
             <button
               type="button"
+              onClick={() => setStagedDrawerOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                stagedChanges.length > 0
+                  ? "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100"
+                  : "border-stone-border bg-parchment text-ink-secondary hover:border-bronze"
+              }`}
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Staged ({stagedChanges.length})
+            </button>
+
+            {stagedChanges.length > 0 && (
+              <button
+                type="button"
+                disabled={publishBusy}
+                onClick={handlePublishStaged}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-60"
+              >
+                <Rocket className="h-3.5 w-3.5" />
+                {publishBusy ? "Pushing..." : `Push Live Data (${stagedChanges.length})`}
+              </button>
+            )}
+
+            <button
+              type="button"
               onClick={handleOpenLivePreview}
               className="inline-flex items-center gap-1.5 rounded-xl border border-stone-border bg-parchment px-3.5 py-2 text-xs font-semibold text-ink transition hover:border-bronze hover:bg-surface"
             >
@@ -668,6 +897,38 @@ export function App() {
           {toast && (
             <div className="rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-2.5 text-xs font-semibold text-emerald-800">
               {toast}
+            </div>
+          )}
+          {stagedChanges.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-900">
+              <span>
+                <strong>{stagedChanges.length} unpublished staged change(s)</strong> waiting —
+                preview how they look in the live app or push them to production MySQL.
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setStagedDrawerOpen(true)}
+                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Review Queue
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenLivePreview}
+                  className="rounded-lg border border-amber-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Preview Changes
+                </button>
+                <button
+                  type="button"
+                  disabled={publishBusy}
+                  onClick={handlePublishStaged}
+                  className="rounded-lg bg-emerald-600 px-3 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {publishBusy ? "Pushing..." : "Push Live Data"}
+                </button>
+              </div>
             </div>
           )}
 
@@ -723,7 +984,15 @@ export function App() {
           )}
 
           {/* Active Workspace */}
-          {!data ? (
+          {section === "audit" ? (
+            <AuditLogWorkspace
+              logs={auditLogs}
+              searchQuery={searchQuery}
+              onRefresh={() => {
+                void loadAll();
+              }}
+            />
+          ) : !data ? (
             <div className="rounded-2xl border border-stone-border bg-surface p-10 text-center text-sm text-ink-muted">
               Loading STOA Canon from MySQL...
             </div>
@@ -764,6 +1033,17 @@ export function App() {
           )}
         </main>
       </div>
+
+      <StagedChangesDrawer
+        open={stagedDrawerOpen}
+        items={stagedChanges}
+        busy={publishBusy}
+        onClose={() => setStagedDrawerOpen(false)}
+        onDiscardOne={handleDiscardStaged}
+        onDiscardAll={handleDiscardAllStaged}
+        onPreviewLiveApp={handleOpenLivePreview}
+        onPublishAll={handlePublishStaged}
+      />
     </div>
   );
 }

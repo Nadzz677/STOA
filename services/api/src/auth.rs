@@ -17,7 +17,12 @@ use rand::{rngs::OsRng, RngCore};
 use sha2::{Digest, Sha256};
 use sqlx::MySqlPool;
 
-use crate::{config::Config, error::AppError, state::AppState};
+use crate::{
+    audit::{extract_client_meta, record_audit_log, AdminActor},
+    config::Config,
+    error::AppError,
+    state::AppState,
+};
 
 static DUMMY_PASSWORD_HASH: OnceLock<String> = OnceLock::new();
 
@@ -133,33 +138,56 @@ pub async fn resolve_optional_user_or_guest(
 
 pub async fn require_admin_middleware(
     State(state): State<AppState>,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
     let raw_token = extract_bearer_token(req.headers())
         .ok_or_else(|| AppError::Unauthorized("Admin authentication required".to_string()))?;
     let token_hash = hash_token(raw_token);
 
-    let row = sqlx::query!(
+    let row: Option<(u64, String, String, String)> = sqlx::query_as(
         r#"
-        SELECT u.id, u.role
+        SELECT u.id, u.role, u.display_name, u.username
         FROM user_sessions us
         INNER JOIN users u ON u.id = us.user_id
         WHERE us.token_hash = ?
           AND us.expires_at > UTC_TIMESTAMP()
         LIMIT 1
         "#,
-        token_hash
     )
+    .bind(&token_hash)
     .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::Unauthorized("Invalid or expired session token".to_string()))?;
+    .await?;
 
-    if !row.role.eq_ignore_ascii_case("ADMIN") {
+    let Some((user_id, role, display_name, username)) = row else {
+        return Err(AppError::Unauthorized(
+            "Invalid or expired session token".to_string(),
+        ));
+    };
+
+    if !role.eq_ignore_ascii_case("ADMIN") {
+        let meta = extract_client_meta(req.headers());
+        record_audit_log(
+            &state.db,
+            Some(user_id),
+            &format!("{display_name} ({username})"),
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            Some(user_id),
+            "Non-admin access denied on admin API",
+            Some(&meta),
+        )
+        .await;
         return Err(AppError::Forbidden(
             "Administrator privileges required".to_string(),
         ));
     }
+
+    req.extensions_mut().insert(AdminActor {
+        user_id,
+        label: format!("{display_name} ({username})"),
+    });
 
     Ok(next.run(req).await)
 }

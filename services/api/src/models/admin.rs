@@ -165,3 +165,49 @@ pub struct CreateTagRequest {
 pub struct DeleteResponseDto {
     pub ok: bool,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AuditLogEntryDto {
+    pub id: u64,
+    pub actor_user_id: Option<u64>,
+    pub actor_label: String,
+    pub action: String,
+    pub category: String,
+    pub entity_type: Option<String>,
+    pub entity_id: Option<u64>,
+    pub summary: String,
+    pub details: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedChangeDto {
+    pub id: u64,
+    pub actor_user_id: Option<u64>,
+    pub actor_label: String,
+    pub entity_type: String,
+    pub action: String,
+    pub target_id: Option<u64>,
+    pub summary: String,
+    pub payload: serde_json::Value,
+    pub status: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StageChangeRequest {
+    pub entity_type: String,
+    pub action: String,
+    pub target_id: Option<u64>,
+    pub summary: String,
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishStagedResponseDto {
+    pub published_count: u32,
+}

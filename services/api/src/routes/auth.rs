@@ -4,6 +4,7 @@ use axum::{extract::State, http::HeaderMap, Json};
 use sqlx::MySqlPool;
 
 use crate::{
+    audit::{extract_client_meta, record_audit_log},
     auth::{
         extract_bearer_token, generate_session_token, hash_password_async, hash_token,
         require_authenticated_user, resolve_optional_user_or_guest, session_expiry_utc,
@@ -305,8 +306,10 @@ pub async fn register(
 
 pub async fn login(
     State(state): State<AppState>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<Json<AuthResponseDto>, AppError> {
+    let client_meta = extract_client_meta(&headers);
     let identifier = payload.identifier.trim().to_lowercase();
     if identifier.is_empty() || identifier.len() > 190 || payload.password.is_empty() {
         return Err(AppError::BadRequest(
@@ -314,14 +317,38 @@ pub async fn login(
         ));
     }
     if payload.password.len() > 128 {
+        record_audit_log(
+            &state.db,
+            None,
+            &identifier,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            None,
+            &format!("Failed sign-in attempt for '{identifier}'"),
+            Some(&format!("Password exceeds maximum length · {client_meta}")),
+        )
+        .await;
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     }
 
-    state.check_auth_rate_limit(
-        &format!("login:{identifier}"),
-        12,
-        Duration::from_secs(60),
-    )?;
+    if let Err(err) =
+        state.check_auth_rate_limit(&format!("login:{identifier}"), 12, Duration::from_secs(60))
+    {
+        record_audit_log(
+            &state.db,
+            None,
+            &identifier,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            None,
+            &format!("Rate-limited sign-in attempts for '{identifier}'"),
+            Some(&format!("Too many requests · {client_meta}")),
+        )
+        .await;
+        return Err(err);
+    }
 
     let user_row = sqlx::query!(
         r#"
@@ -338,15 +365,51 @@ pub async fn login(
 
     let Some(user_row) = user_row else {
         verify_dummy_password_async(payload.password).await;
+        record_audit_log(
+            &state.db,
+            None,
+            &identifier,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            None,
+            &format!("Failed sign-in attempt for '{identifier}'"),
+            Some(&format!("Invalid credentials (unknown account) · {client_meta}")),
+        )
+        .await;
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     };
 
     let Some(stored_hash) = user_row.password_hash else {
         verify_dummy_password_async(payload.password).await;
+        record_audit_log(
+            &state.db,
+            Some(user_row.id),
+            &identifier,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            Some(user_row.id),
+            &format!("Failed sign-in attempt for '{identifier}'"),
+            Some(&format!("Invalid credentials · {client_meta}")),
+        )
+        .await;
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     };
 
     if !verify_password_async(payload.password, stored_hash).await {
+        record_audit_log(
+            &state.db,
+            Some(user_row.id),
+            &identifier,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            Some(user_row.id),
+            &format!("Failed sign-in attempt for '{identifier}'"),
+            Some(&format!("Invalid password · {client_meta}")),
+        )
+        .await;
         return Err(AppError::Unauthorized("Invalid credentials".to_string()));
     }
 
@@ -373,6 +436,41 @@ pub async fn login(
     .await?;
 
     let profile = load_practitioner_profile(&state.db, user_row.id, false).await?;
+    let actor_label = format!("{} ({})", profile.user.display_name, profile.user.username);
+    if profile.user.role.eq_ignore_ascii_case("ADMIN") {
+        let context = match device_label.as_deref() {
+            Some(dev) => format!("{dev} · {client_meta}"),
+            None => client_meta,
+        };
+        record_audit_log(
+            &state.db,
+            Some(user_row.id),
+            &actor_label,
+            "AUTH_LOGIN_SUCCESS",
+            "SECURITY",
+            Some("AUTH"),
+            Some(user_row.id),
+            &format!("{} signed in", profile.user.display_name),
+            Some(&context),
+        )
+        .await;
+    } else if device_label
+        .as_deref()
+        .is_some_and(|d| d.to_ascii_lowercase().contains("admin"))
+    {
+        record_audit_log(
+            &state.db,
+            Some(user_row.id),
+            &actor_label,
+            "AUTH_LOGIN_FAILED",
+            "SECURITY",
+            Some("AUTH"),
+            Some(user_row.id),
+            "Non-admin account attempted Curator sign-in",
+            Some(&client_meta),
+        )
+        .await;
+    }
 
     Ok(Json(AuthResponseDto {
         token: raw_token,
@@ -386,12 +484,43 @@ pub async fn logout(
 ) -> Result<Json<LogoutResponseDto>, AppError> {
     if let Some(raw_token) = extract_bearer_token(&headers) {
         let token_hash = hash_token(raw_token);
+        let session_user: Option<(u64, String, String, String)> = sqlx::query_as(
+            r#"
+            SELECT u.id, u.role, u.display_name, u.username
+            FROM user_sessions us
+            INNER JOIN users u ON u.id = us.user_id
+            WHERE us.token_hash = ?
+            LIMIT 1
+            "#,
+        )
+        .bind(&token_hash)
+        .fetch_optional(&state.db)
+        .await?;
+
         sqlx::query!(
             r#"DELETE FROM user_sessions WHERE token_hash = ?"#,
             token_hash
         )
         .execute(&state.db)
         .await?;
+
+        if let Some((user_id, role, display_name, username)) = session_user {
+            if role.eq_ignore_ascii_case("ADMIN") {
+                let meta = extract_client_meta(&headers);
+                record_audit_log(
+                    &state.db,
+                    Some(user_id),
+                    &format!("{display_name} ({username})"),
+                    "AUTH_LOGOUT",
+                    "SECURITY",
+                    Some("AUTH"),
+                    Some(user_id),
+                    &format!("{display_name} signed out"),
+                    Some(&meta),
+                )
+                .await;
+            }
+        }
     }
 
     Ok(Json(LogoutResponseDto { ok: true }))

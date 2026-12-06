@@ -15,6 +15,7 @@ export default defineConfig({
     dedupe: ["react", "react-dom"],
     alias: {
       "@stoa-mobile-app": resolve(__dirname, "../mobile/src/App.tsx"),
+      "@stoa-mobile-preview-overlay": resolve(__dirname, "../mobile/src/lib/previewOverlay.ts"),
       "@tauri-apps/plugin-notification": resolve(
         __dirname,
         "./src/lib/tauriNotificationStub.ts"

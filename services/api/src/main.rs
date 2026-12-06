@@ -1,3 +1,4 @@
+mod audit;
 mod auth;
 mod config;
 mod error;
@@ -127,6 +128,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/tags", post(routes::admin::create_tag))
         .route("/tags/:id", delete(routes::admin::delete_tag))
+        .route("/audit-logs", get(routes::admin::get_audit_logs))
+        .route(
+            "/staged",
+            get(routes::admin::get_staged_changes)
+                .post(routes::admin::create_staged_change)
+                .delete(routes::admin::discard_all_staged_changes),
+        )
+        .route("/staged/publish", post(routes::admin::publish_staged_changes))
+        .route("/staged/:id", delete(routes::admin::discard_staged_change))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_admin_middleware,

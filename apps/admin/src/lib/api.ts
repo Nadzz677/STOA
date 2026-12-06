@@ -4,11 +4,15 @@ import type {
   AdminDashboardResponseDto,
   AdminTagDto,
   AnthologyCardDto,
+  AuditLogEntryDto,
   CreateTagRequest,
   DailyCurationDto,
   PassageDetailDto,
   PhilosopherProfileDto,
+  PublishStagedResponseDto,
   QuoteDto,
+  StageChangeRequest,
+  StagedChangeDto,
   UpsertAnthologyRequest,
   UpsertCurationRequest,
   UpsertPassageRequest,
@@ -258,5 +262,35 @@ export const adminApi = {
 
   deleteTag(id: number): Promise<{ ok: boolean }> {
     return requestJson(`/api/admin/tags/${id}`, { method: "DELETE" });
+  },
+
+  getAuditLogs(): Promise<AuditLogEntryDto[]> {
+    return requestJson("/api/admin/audit-logs");
+  },
+
+  getStagedChanges(): Promise<StagedChangeDto[]> {
+    return requestJson("/api/admin/staged");
+  },
+
+  stageChange(payload: StageChangeRequest): Promise<StagedChangeDto> {
+    return requestJson("/api/admin/staged", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  discardStagedChange(id: number): Promise<{ ok: boolean }> {
+    return requestJson(`/api/admin/staged/${id}`, { method: "DELETE" });
+  },
+
+  discardAllStaged(): Promise<{ ok: boolean }> {
+    return requestJson("/api/admin/staged", { method: "DELETE" });
+  },
+
+  publishStagedChanges(): Promise<PublishStagedResponseDto> {
+    return requestJson("/api/admin/staged/publish", {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
   },
 };

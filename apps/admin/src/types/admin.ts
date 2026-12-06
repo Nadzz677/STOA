@@ -5,7 +5,8 @@ export type AdminSection =
   | "quotes"
   | "philosophers"
   | "anthologies"
-  | "tags";
+  | "tags"
+  | "audit";
 
 export interface AdminAuthUser {
   id: number;
@@ -237,4 +238,42 @@ export interface UpsertAnthologyRequest {
 export interface CreateTagRequest {
   name: string;
   category: string;
+}
+
+export interface AuditLogEntryDto {
+  id: number;
+  actorUserId: number | null;
+  actorLabel: string;
+  action: string;
+  category: string;
+  entityType: string | null;
+  entityId: number | null;
+  summary: string;
+  details: string | null;
+  createdAt: string;
+}
+
+export interface StagedChangeDto {
+  id: number;
+  actorUserId: number | null;
+  actorLabel: string;
+  entityType: string;
+  action: string;
+  targetId: number | null;
+  summary: string;
+  payload: Record<string, unknown> | null;
+  status: string;
+  createdAt: string;
+}
+
+export interface StageChangeRequest {
+  entityType: "CURATION" | "WORK" | "PASSAGE" | "QUOTE" | "PHILOSOPHER" | "ANTHOLOGY" | "TAG";
+  action: "CREATE" | "UPDATE" | "DELETE";
+  targetId: number | null;
+  summary: string;
+  payload: unknown;
+}
+
+export interface PublishStagedResponseDto {
+  publishedCount: number;
 }
