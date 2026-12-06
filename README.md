@@ -2,7 +2,7 @@
 
 <img src="apps/mobile/public/favicon.svg" alt="STOA Column Icon" width="96" height="96" />
 
-# STOA — Stoic Philosophy Daily Companion
+# STOA
 
 **A classical Stoicism companion app — built for daily reflection, unhurried canonical reading, and evening self-examination.**
 
