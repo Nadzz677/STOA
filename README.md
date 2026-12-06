@@ -4,11 +4,9 @@
 
 # STOA — Stoic Philosophy Daily Companion
 
-**A full-stack classical Stoicism mobile app, curator CMS, and Rust API — built for daily reflection, unhurried canonical reading, and evening self-examination.**
+**A classical Stoicism companion app — built for daily reflection, unhurried canonical reading, and evening self-examination.**
 
-[![CI](https://github.com/Nadzz677/STOA/actions/workflows/ci.yml/badge.svg)](https://github.com/Nadzz677/STOA/actions/workflows/ci.yml)
-[![Release Android APK](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml/badge.svg)](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml)
-[![Latest Release](https://img.shields.io/github/v/release/Nadzz677/STOA?color=8B4A2B&label=Android%20APK)](https://github.com/Nadzz677/STOA/releases/latest)
+[![Latest Release](https://img.shields.io/github/v/release/Nadzz677/STOA?color=8B4A2B&label=Android%20APK&style=for-the-badge)](https://github.com/Nadzz677/STOA/releases/latest)
 
 ### [**Download Android APK**](https://github.com/Nadzz677/STOA/releases/latest)
 
@@ -24,106 +22,39 @@
 [![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Tailwind%20v4-149ECA?style=for-the-badge&logo=react)](apps/mobile)
 [![Tauri v2](https://img.shields.io/badge/Mobile-Tauri%20v2-FFC131?style=for-the-badge&logo=tauri)](apps/mobile/src-tauri)
 [![TiDB Cloud](https://img.shields.io/badge/Database-TiDB%20Cloud%20Serverless-DC382D?style=for-the-badge&logo=mysql&logoColor=white)](https://tidbcloud.com)
-[![Cloudflare Pages](https://img.shields.io/badge/Admin%20CMS-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](apps/admin)
+[![Cloudflare Pages](https://img.shields.io/badge/Hosting-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://pages.cloudflare.com)
 
 </div>
 
 ---
 
+## Inside the Mobile App
+
+STOA is designed around four calm, distraction-free spaces for daily Stoic practice:
+
+| Experience | What You Can Do |
+| :--- | :--- |
+| **Today Sanctuary** | Focus on the Daily Cardinal Virtue (*Phronesis*, *Andreia*, *Dikaiosyne*, *Sophrosyne*), reflect on the Axiom of the Day, read the Daily Discourse, visualize time with the **Memento Mori** week grid, and complete your **Evening Examination** (*Dichotomy of Control*). |
+| **Library & Reader** | Read **50 canonical works** and **5 curated anthologies** with persistent reading progress, adjustable typography sizing, and **Random Fragment** discovery. |
+| **Quotes Compendium** | Explore **57 Stoic quotes** by philosopher, virtue, or theme tag, save personal favorites, and export shareable quote wallpapers. |
+| **Stoic Sages** | Browse chronological biographies, core teachings, and masterpieces across **18 Stoic philosophers** from Zeno of Citium to Marcus Aurelius. |
+
+### Everyday Companion Features
+- **Morning & Evening Reminders:** Customizable local daily notifications so reflection becomes an effortless habit.
+- **Cloud Sync & Practitioner Rank:** Sign in to sync bookmarks, reading progress, streaks, and journal reflections across sessions.
+- **Offline Resilience:** Works seamlessly even without a connection by falling back to bundled classical texts and syncing automatically once online.
+
+---
+
 ## Classical Archive at a Glance
 
-The STOA database seeds and curates an interconnected canon spanning the **Early Stoa**, **Middle Stoa**, and **Roman Imperial Stoa**:
+The STOA archive brings together an interconnected canon spanning the **Early Stoa**, **Middle Stoa**, and **Roman Imperial Stoa**:
 
 | Collection | Count | Highlights |
 | :--- | :---: | :--- |
 | **Stoic Sages** | **18** | Zeno of Citium, Cleanthes, Chrysippus, Panaetius, Posidonius, Cato the Younger, Cicero, Seneca, Musonius Rufus, Epictetus, Marcus Aurelius & more |
 | **Canonical Works** | **50** | *Meditations*, *Letters from a Stoic*, *Enchiridion*, *On Shortness of Life*, *On Anger*, *Hymn to Zeus*, *De Officiis*, *Stoic Fragments* |
 | **Full-Text Passages** | **102** | Structured multi-passage chapters with reading progress tracking and read-time estimates |
-| **Wisdom Quotes** | **57** | Categorized across the Four Cardinal Virtues (*Phronesis*, *Andreia*, *Dikaiosyne*, *Sophrosyne*) |
+| **Wisdom Quotes** | **57** | Categorized across the Four Cardinal Virtues (*Wisdom*, *Courage*, *Justice*, *Temperance*) |
 | **Thematic Anthologies** | **5** | Curated multi-passage paths for grief, morning preparation, anger, inner freedom & cosmopolitan duty |
 | **Virtue & Theme Tags** | **12** | Cross-indexed filters for instant exploration across works and aphorisms |
-
----
-
-## Mobile App & Admin CMS Highlights
-
-- **Today Sanctuary:** Daily Cardinal Virtue (*Wisdom*, *Courage*, *Justice*, *Temperance*), Axiom of the Day, Daily Discourse reader, Memento Mori week-grid visualizer, and Stoic Evening Examination journal (Dichotomy of Control).
-- **Library & Immersion Reader:** Progress-tracked canonical works, thematic anthologies, full-text reader with custom typography sizing, and Random Fragment discovery.
-- **Quotes & Sages:** Filterable Stoic quotes compendium with shareable wallpaper/card export, personal bookmarks, and chronological biographies of 18 Stoic philosophers.
-- **Native Notifications:** Local morning & evening reflection reminders powered by `tauri-plugin-notification` alongside cloud profile sync.
-- **Offline Seed Resilience:** Graceful fallback to bundled canonical data when offline, syncing automatically once connected.
-
----
-
-## Security & Hardening
-
-- **Bearer Session Auth & Admin RBAC:** Cryptographic `OsRng` SHA-256-hashed session tokens with `DATETIME` expiry and explicit `ADMIN` role enforcement across `/api/admin/*`.
-- **Argon2id & Auth Rate Limiting:** Password hashing offloaded via `tokio::task::spawn_blocking` with constant-time failure padding and per-IP/identifier rate limiting.
-- **Mobile Hardening:** Strict Tauri Content Security Policy (`freezePrototype: true`), `android:allowBackup="false"`, cleartext traffic disabled in release builds, and environment-injected Android release signing.
-- **Database Safety:** TLS-verified TiDB Cloud connection, UTF-8 + UTC session defaults, parameterized SQLx queries, and zero committed credentials or keystores.
-
----
-
-## Monorepo Structure
-
-```text
-.
-├── .github/workflows/
-│   ├── ci.yml                 # Automated Rust tests, Admin CMS build, Mobile Vitest + build
-│   └── release-android.yml    # Automated signed Android APK build & GitHub Release publish
-├── apps/
-│   ├── admin/                 # STOA Curator CMS (React + Vite -> Cloudflare Pages)
-│   └── mobile/                # STOA Android & Web Companion (React + Tauri v2)
-│       ├── scripts/           # Idempotent Android release & adaptive-icon patcher
-│       └── src-tauri/         # Rust Tauri v2 Android host & Column launcher icons
-├── services/
-│   └── api/                   # Standalone Rust Axum + SQLx API & TiDB/MySQL migrations
-│       ├── Dockerfile         # Multi-stage Rust 1 -> Debian slim TLS image for Render
-│       └── migrations/        # SQLx schema & Stoic canon seed migrations (0001–0008)
-├── docker-compose.yml         # Local MySQL 8.0 database service
-└── render.yaml                # Render Blueprint service definition
-```
-
----
-
-## Quickstart (Local Development)
-
-### 1. Start Local MySQL 8.0
-
-```bash
-cp .env.example .env
-cp services/api/.env.example services/api/.env
-docker compose up -d
-```
-
-### 2. Run the Rust API (`services/api`)
-
-```bash
-cd services/api
-cargo run
-```
-
-The API listens on `http://localhost:8080` and runs embedded `sqlx::migrate!("./migrations")` on startup.
-
-### 3. Run the Mobile App (`apps/mobile`)
-
-```bash
-cd apps/mobile
-npm ci
-npm run dev
-```
-
-### 4. Run the Admin Curator CMS (`apps/admin`)
-
-```bash
-cd apps/admin
-npm ci
-npm run dev
-```
-
----
-
-## CI/CD & Android Release Pipeline
-
-- **Continuous Integration ([ci.yml](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — verifies `cargo test --locked` (`SQLX_OFFLINE=true`), `apps/admin` TypeScript + Vite build, and `apps/mobile` Vitest suite + production build.
-- **Android Release CD ([release-android.yml](.github/workflows/release-android.yml)):** Triggers on version tags (`v*`) or manual dispatch — initializes Tauri Android, applies the STOA Column adaptive icon, decodes the release keystore from GitHub Secrets, compiles a signed `aarch64` release APK against the production API, and publishes `STOA-<tag>-android-arm64.apk` to **GitHub Releases**.
