@@ -9,33 +9,24 @@
 [![CI](https://github.com/Nadzz677/STOA/actions/workflows/ci.yml/badge.svg)](https://github.com/Nadzz677/STOA/actions/workflows/ci.yml)
 [![Release Android APK](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml/badge.svg)](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Nadzz677/STOA?color=8B4A2B&label=Android%20APK)](https://github.com/Nadzz677/STOA/releases/latest)
-[![Rust](https://img.shields.io/badge/API-Rust%20Axum%20%2B%20SQLx-000000?logo=rust)](services/api)
-[![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Tailwind%20v4-149ECA?logo=react)](apps/mobile)
-[![Tauri v2](https://img.shields.io/badge/Mobile-Tauri%20v2-FFC131?logo=tauri)](apps/mobile/src-tauri)
-[![TiDB Cloud](https://img.shields.io/badge/Database-TiDB%20Cloud%20Serverless-DC382D?logo=mysql&logoColor=white)](https://tidbcloud.com)
-[![Cloudflare Pages](https://img.shields.io/badge/Admin%20CMS-Cloudflare%20Pages-F38020?logo=cloudflare&logoColor=white)](https://stoa-admin.pages.dev)
 
-[Download Android APK](https://github.com/Nadzz677/STOA/releases/latest) · [Open Curator CMS](https://stoa-admin.pages.dev) · [Live API Health](https://stoa-api-3prx.onrender.com/health)
+### [**Download Android APK**](https://github.com/Nadzz677/STOA/releases/latest) · [**Open Curator CMS**](https://stoa-admin.pages.dev) · [**Live API Health**](https://stoa-api-3prx.onrender.com/health)
 
 </div>
 
 ---
 
-## Live Architecture
+<div align="center">
 
-```mermaid
-flowchart LR
-    Mobile["STOA Android App<br/>(Tauri v2 + React 19)"] -->|HTTPS + Bearer Auth| API["Render Web Service<br/>(Rust Axum · Docker)"]
-    Admin["STOA Curator CMS<br/>(Cloudflare Pages)"] -->|HTTPS + Admin RBAC| API
-    API -->|TLS 1.2+ / SQLx| DB["TiDB Cloud Serverless<br/>(MySQL-compatible)"]
-```
+### Full Stack
 
-| Layer | Technology | Hosting | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Android Companion** | React 19, TypeScript, Tailwind CSS v4, Tauri v2 | [GitHub Releases](https://github.com/Nadzz677/STOA/releases/latest) | Daily Virtue, Library Reader, Quotes Compendium, Sages, Journal & Reminders |
-| **Curator CMS** | React 19, TypeScript, Vite, Tailwind CSS v4 | [Cloudflare Pages](https://stoa-admin.pages.dev) | Authenticated editorial portal for Daily Curations & Catalog CRUD |
-| **Backend API** | Rust, Axum 0.7, SQLx 0.8, Argon2id | [Render](https://stoa-api-3prx.onrender.com/health) | REST API, RBAC auth, embedded migrations & connection pooling |
-| **Database** | MySQL 8 / TiDB Serverless (`utf8mb4`) | TiDB Cloud (`ap-southeast-1`) | Stoic Canon archive, user accounts, reading progress & journals |
+[![Rust](https://img.shields.io/badge/API-Rust%20Axum%20%2B%20SQLx-000000?style=for-the-badge&logo=rust)](services/api)
+[![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Tailwind%20v4-149ECA?style=for-the-badge&logo=react)](apps/mobile)
+[![Tauri v2](https://img.shields.io/badge/Mobile-Tauri%20v2-FFC131?style=for-the-badge&logo=tauri)](apps/mobile/src-tauri)
+[![TiDB Cloud](https://img.shields.io/badge/Database-TiDB%20Cloud%20Serverless-DC382D?style=for-the-badge&logo=mysql&logoColor=white)](https://tidbcloud.com)
+[![Cloudflare Pages](https://img.shields.io/badge/Admin%20CMS-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://stoa-admin.pages.dev)
+
+</div>
 
 ---
 
