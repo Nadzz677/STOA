@@ -10,7 +10,7 @@
 [![Release Android APK](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml/badge.svg)](https://github.com/Nadzz677/STOA/actions/workflows/release-android.yml)
 [![Latest Release](https://img.shields.io/github/v/release/Nadzz677/STOA?color=8B4A2B&label=Android%20APK)](https://github.com/Nadzz677/STOA/releases/latest)
 
-### [**Download Android APK**](https://github.com/Nadzz677/STOA/releases/latest) · [**Open Curator CMS**](https://stoa-admin.pages.dev) · [**Live API Health**](https://stoa-api-3prx.onrender.com/health)
+### [**Download Android APK**](https://github.com/Nadzz677/STOA/releases/latest)
 
 </div>
 
@@ -24,7 +24,7 @@
 [![React 19](https://img.shields.io/badge/Frontend-React%2019%20%2B%20Tailwind%20v4-149ECA?style=for-the-badge&logo=react)](apps/mobile)
 [![Tauri v2](https://img.shields.io/badge/Mobile-Tauri%20v2-FFC131?style=for-the-badge&logo=tauri)](apps/mobile/src-tauri)
 [![TiDB Cloud](https://img.shields.io/badge/Database-TiDB%20Cloud%20Serverless-DC382D?style=for-the-badge&logo=mysql&logoColor=white)](https://tidbcloud.com)
-[![Cloudflare Pages](https://img.shields.io/badge/Admin%20CMS-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](https://stoa-admin.pages.dev)
+[![Cloudflare Pages](https://img.shields.io/badge/Admin%20CMS-Cloudflare%20Pages-F38020?style=for-the-badge&logo=cloudflare&logoColor=white)](apps/admin)
 
 </div>
 
@@ -126,4 +126,4 @@ npm run dev
 ## CI/CD & Android Release Pipeline
 
 - **Continuous Integration ([ci.yml](.github/workflows/ci.yml)):** Runs on every push and pull request to `main` — verifies `cargo test --locked` (`SQLX_OFFLINE=true`), `apps/admin` TypeScript + Vite build, and `apps/mobile` Vitest suite + production build.
-- **Android Release CD ([release-android.yml](.github/workflows/release-android.yml)):** Triggers on version tags (`v*`) or manual dispatch — initializes Tauri Android, applies the STOA Column adaptive icon, decodes the release keystore from GitHub Secrets, compiles a signed `aarch64` release APK against `https://stoa-api-3prx.onrender.com`, and publishes `STOA-<tag>-android-arm64.apk` to **GitHub Releases**.
+- **Android Release CD ([release-android.yml](.github/workflows/release-android.yml)):** Triggers on version tags (`v*`) or manual dispatch — initializes Tauri Android, applies the STOA Column adaptive icon, decodes the release keystore from GitHub Secrets, compiles a signed `aarch64` release APK against the production API, and publishes `STOA-<tag>-android-arm64.apk` to **GitHub Releases**.
