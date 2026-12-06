@@ -25,7 +25,7 @@ import { HeaderBar } from "./components/HeaderBar";
 import { BottomTabBar } from "./components/BottomTabBar";
 import { PassageReaderSheet } from "./components/PassageReaderSheet";
 import { PhilosopherProfileSheet } from "./components/PhilosopherProfileSheet";
-import { ProfileSheet } from "./components/ProfileSheet";
+import { ProfileSheet, type ProfileView } from "./components/ProfileSheet";
 import { WallpaperModal } from "./components/WallpaperModal";
 import { TodayScreen } from "./screens/TodayScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
@@ -62,7 +62,6 @@ export function App({ previewMode = false }: AppProps = {}) {
   const debouncedLibraryQuery = useDebouncedValue(libraryQuery, 250);
 
   const [quotesPhilosopher, setQuotesPhilosopher] = useState("all");
-  const [quotesTag, setQuotesTag] = useState("");
   const [quotesSavedOnly, setQuotesSavedOnly] = useState(false);
   const [quotesQuery, setQuotesQuery] = useState("");
   const debouncedQuotesQuery = useDebouncedValue(quotesQuery, 250);
@@ -75,15 +74,14 @@ export function App({ previewMode = false }: AppProps = {}) {
   const [figureDetail, setFigureDetail] = useState<PhilosopherDetailResponseDto | null>(null);
   const [wallpaperQuote, setWallpaperQuote] = useState<QuoteDto | null>(null);
 
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [profileInitialTab, setProfileInitialTab] = useState<"overview" | "preferences" | "account">("overview");
+  const [profileView, setProfileView] = useState<ProfileView | null>(null);
   const [profileData, setProfileData] = useState<PractitionerProfileDto | null>(null);
 
   const quotesSavedOnlyRef = useRef(quotesSavedOnly);
   quotesSavedOnlyRef.current = quotesSavedOnly;
 
   const hasModalOpen = Boolean(
-    readerSession || figureDetail || wallpaperQuote || profileOpen
+    readerSession || figureDetail || wallpaperQuote || profileView
   );
 
   // Sync unauthorized listener so expired tokens refresh UI immediately
@@ -128,14 +126,18 @@ export function App({ previewMode = false }: AppProps = {}) {
         setReaderSession(null);
       } else if (figureDetail) {
         setFigureDetail(null);
-      } else if (profileOpen) {
-        setProfileOpen(false);
+      } else if (profileView === "account") {
+        setProfileView("settings");
+      } else if (profileView === "settings") {
+        setProfileView("profile");
+      } else if (profileView === "profile") {
+        setProfileView(null);
       }
       modalDepthRef.current = 0;
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
-  }, [wallpaperQuote, readerSession, figureDetail, profileOpen, previewMode]);
+  }, [wallpaperQuote, readerSession, figureDetail, profileView, previewMode]);
 
   const handleSelectTab = (tab: TabKey) => {
     setActiveTab(tab);
@@ -198,7 +200,6 @@ export function App({ previewMode = false }: AppProps = {}) {
         .getQuotes(
           {
             philosopher: quotesPhilosopher,
-            tag: quotesTag,
             mode: quotesSavedOnly ? "saved" : "trending",
             q: debouncedQuotesQuery,
           },
@@ -209,7 +210,7 @@ export function App({ previewMode = false }: AppProps = {}) {
           recordSource(res.source);
         });
     },
-    [quotesPhilosopher, quotesTag, quotesSavedOnly, debouncedQuotesQuery, recordSource]
+    [quotesPhilosopher, quotesSavedOnly, debouncedQuotesQuery, recordSource]
   );
 
   useEffect(() => {
@@ -235,8 +236,7 @@ export function App({ previewMode = false }: AppProps = {}) {
   }, [figuresEra, debouncedFiguresQuery, authVersion, syncNonce, recordSource]);
 
   const openAuthPrompt = async () => {
-    setProfileInitialTab("account");
-    setProfileOpen(true);
+    setProfileView("account");
     if (!profileData) {
       const res = await stoaApi.getProfile();
       setProfileData(res.data);
@@ -244,8 +244,7 @@ export function App({ previewMode = false }: AppProps = {}) {
   };
 
   const handleOpenProfileSheet = async () => {
-    setProfileInitialTab("overview");
-    setProfileOpen(true);
+    setProfileView("profile");
     const res = await stoaApi.getProfile();
     setProfileData(res.data);
   };
@@ -500,11 +499,9 @@ export function App({ previewMode = false }: AppProps = {}) {
           <QuotesScreen
             data={quotesData}
             selectedPhilosopher={quotesPhilosopher}
-            selectedTag={quotesTag}
             savedOnly={quotesSavedOnly}
             searchQuery={quotesQuery}
             onSelectPhilosopher={setQuotesPhilosopher}
-            onSelectTag={setQuotesTag}
             onToggleSavedOnly={() => setQuotesSavedOnly((v) => !v)}
             onChangeSearch={setQuotesQuery}
             onToggleBookmark={handleToggleBookmark}
@@ -541,10 +538,10 @@ export function App({ previewMode = false }: AppProps = {}) {
         onToggleBookmark={handleToggleBookmark}
       />
       <ProfileSheet
-        open={profileOpen}
+        view={profileView}
+        previewMode={previewMode}
         profile={profileData}
-        initialTab={profileInitialTab}
-        onClose={() => setProfileOpen(false)}
+        onNavigate={setProfileView}
         onUpdateProfile={handleUpdateProfile}
         onAuthSuccess={handleAuthSuccess}
         onLogout={handleLogout}

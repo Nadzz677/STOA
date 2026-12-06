@@ -1,7 +1,7 @@
 import React from "react";
 import { ArrowRight, BookOpen, Quote, ScrollText, Search } from "lucide-react";
 import type { FiguresResponseDto } from "../types/api";
-import { ClassicalBustAvatar } from "../components/ClassicalArtwork";
+import { PhilosopherAvatar } from "../components/PhilosopherAvatar";
 
 interface FiguresScreenProps {
   data: FiguresResponseDto;
@@ -100,7 +100,11 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
       {showSpotlight && data.spotlightSage && (
         <section className="rounded-2xl border border-stone-border bg-surface p-5 shadow-[0_2px_10px_rgba(35,31,27,0.03)]">
           <div className="flex items-start gap-3.5">
-            <ClassicalBustAvatar className="h-16 w-16 shrink-0 rounded-2xl border border-stone-border" />
+            <PhilosopherAvatar
+              slug={data.spotlightSage.slug}
+              name={data.spotlightSage.name}
+              className="h-16 w-16 shrink-0 rounded-2xl border border-stone-border"
+            />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold tracking-[0.12em] text-bronze uppercase">
@@ -197,7 +201,11 @@ export const FiguresScreen: React.FC<FiguresScreenProps> = ({
                 onClick={() => onOpenProfile(master.slug)}
                 className="flex w-full items-start gap-3 text-left"
               >
-                <ClassicalBustAvatar className="h-12 w-12 shrink-0 rounded-xl border border-stone-border" />
+                <PhilosopherAvatar
+                  slug={master.slug}
+                  name={master.name}
+                  className="h-12 w-12 shrink-0 rounded-xl border border-stone-border"
+                />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="rounded-full bg-terracotta-wash px-2 py-0.5 text-[9px] font-bold tracking-[0.08em] text-bronze uppercase">

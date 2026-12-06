@@ -16,7 +16,6 @@ import {
   Search,
   ShieldCheck,
   Smartphone,
-  Tags,
   Users,
   X,
 } from "lucide-react";
@@ -27,7 +26,6 @@ import type {
   AdminDashboardResponseDto,
   AdminSection,
   AuditLogEntryDto,
-  CreateTagRequest,
   StagedChangeDto,
   UpsertAnthologyRequest,
   UpsertCurationRequest,
@@ -50,7 +48,6 @@ const SECTION_TITLES: Record<AdminSection, string> = {
   quotes: "Quotes Compendium",
   philosophers: "Stoic Sages",
   anthologies: "Thematic Anthologies",
-  tags: "Virtue & Theme Tags",
   audit: "Security & Audit Log",
 };
 
@@ -453,34 +450,6 @@ export function App() {
     showToast("Staged anthology deletion — click Push Live Data to apply");
   };
 
-  const handleCreateTag = async (payload: CreateTagRequest) => {
-    await runMutation(() =>
-      adminApi.stageChange({
-        entityType: "TAG",
-        action: "CREATE",
-        targetId: null,
-        summary: `New tag "#${payload.name}"`,
-        payload,
-      })
-    );
-    await loadAll();
-    showToast(`Staged tag "#${payload.name}" — preview or Push Live Data`);
-  };
-
-  const handleDeleteTag = async (id: number) => {
-    await runMutation(() =>
-      adminApi.stageChange({
-        entityType: "TAG",
-        action: "DELETE",
-        targetId: id,
-        summary: `Delete tag #${id}`,
-        payload: null,
-      })
-    );
-    await loadAll();
-    showToast("Staged tag removal — click Push Live Data to apply");
-  };
-
   const handleDiscardStaged = async (id: number) => {
     await runMutation(() => adminApi.discardStagedChange(id));
     await loadAll();
@@ -703,7 +672,6 @@ export function App() {
       badge: data?.metrics.totalPhilosophers,
     },
     { key: "anthologies", label: "Thematic Anthologies", icon: Layers },
-    { key: "tags", label: "Virtue & Theme Tags", icon: Tags },
     {
       key: "audit",
       label: "Audit Log",
@@ -1027,8 +995,6 @@ export function App() {
               onDeletePhilosopher={handleDeletePhilosopher}
               onSaveAnthology={handleSaveAnthology}
               onDeleteAnthology={handleDeleteAnthology}
-              onCreateTag={handleCreateTag}
-              onDeleteTag={handleDeleteTag}
             />
           )}
         </main>

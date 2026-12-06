@@ -10,15 +10,14 @@ import {
   Sparkles,
 } from "lucide-react";
 import type { QuoteDto, QuotesResponseDto } from "../types/api";
+import { PhilosopherAvatar } from "../components/PhilosopherAvatar";
 
 interface QuotesScreenProps {
   data: QuotesResponseDto;
   selectedPhilosopher: string;
-  selectedTag: string;
   savedOnly: boolean;
   searchQuery: string;
   onSelectPhilosopher: (slug: string) => void;
-  onSelectTag: (slug: string) => void;
   onToggleSavedOnly: () => void;
   onChangeSearch: (q: string) => void;
   onToggleBookmark: (quoteId: number) => Promise<void>;
@@ -28,11 +27,9 @@ interface QuotesScreenProps {
 export const QuotesScreen: React.FC<QuotesScreenProps> = ({
   data,
   selectedPhilosopher,
-  selectedTag,
   savedOnly,
   searchQuery,
   onSelectPhilosopher,
-  onSelectTag,
   onToggleSavedOnly,
   onChangeSearch,
   onToggleBookmark,
@@ -51,7 +48,7 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
     };
   }, []);
 
-  const hasActiveFilter = selectedPhilosopher !== "all" || selectedTag !== "";
+  const hasActiveFilter = selectedPhilosopher !== "all";
 
   const handleCopy = async (quote: QuoteDto) => {
     const text = `“${quote.body}” — ${quote.philosopherName}`;
@@ -108,7 +105,7 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
           Quotes Explorer
         </h1>
         <p className="mt-1 text-sm text-ink-secondary">
-          Timeless insights categorized by discipline, virtue, and philosopher.
+          Timeless insights categorized by virtue and philosopher.
         </p>
       </section>
 
@@ -150,13 +147,10 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
               {hasActiveFilter && (
                 <button
                   type="button"
-                  onClick={() => {
-                    onSelectPhilosopher("all");
-                    onSelectTag("");
-                  }}
+                  onClick={() => onSelectPhilosopher("all")}
                   className="text-[11px] font-semibold text-bronze"
                 >
-                  Reset All
+                  Reset
                 </button>
               )}
             </div>
@@ -190,67 +184,23 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
                 );
               })}
             </div>
-
-            <div className="border-t border-stone-border/70 pt-2.5">
-              <div className="mb-1.5 text-[10px] font-bold tracking-[0.1em] text-ink-muted uppercase">
-                Tags
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSelectTag("")}
-                  className={`rounded-full px-2.5 py-1 text-xs font-medium ${
-                    selectedTag === ""
-                      ? "bg-bronze text-surface"
-                      : "bg-stone-recessed text-ink-secondary"
-                  }`}
-                >
-                  All Tags
-                </button>
-                {data.tags.map((tag) => (
-                  <button
-                    key={tag.id}
-                    type="button"
-                    onClick={() => onSelectTag(selectedTag === tag.slug ? "" : tag.slug)}
-                    className={`rounded-full px-2.5 py-1 text-xs font-medium transition ${
-                      selectedTag === tag.slug
-                        ? "bg-bronze text-surface"
-                        : "bg-stone-recessed text-ink-secondary hover:text-ink"
-                    }`}
-                  >
-                    #{tag.name}
-                  </button>
-                ))}
-              </div>
-            </div>
           </div>
         )}
 
-        {/* Saved (Toggle) & Shuffle (Tap-Only) */}
-        <div className="grid grid-cols-2 gap-2 rounded-xl border border-stone-border bg-surface p-1">
-          <button
-            type="button"
-            onClick={onToggleSavedOnly}
-            aria-pressed={savedOnly}
-            className={`flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold transition ${
-              savedOnly
-                ? "bg-ink text-surface"
-                : "text-ink-muted hover:bg-stone-recessed/70 hover:text-ink"
-            }`}
-          >
-            <Bookmark className={`h-3.5 w-3.5 ${savedOnly ? "fill-current" : ""}`} />
-            {savedOnly ? "Saved Only" : "Saved"}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setShuffleSeed((s) => s + 1)}
-            className="flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-semibold text-ink-secondary transition hover:bg-stone-recessed/70 hover:text-ink active:scale-[0.98]"
-          >
-            <Shuffle className="h-3.5 w-3.5 text-bronze" />
-            Shuffle
-          </button>
-        </div>
+        {/* Standalone Full-Width Saved Filter Toggle */}
+        <button
+          type="button"
+          onClick={onToggleSavedOnly}
+          aria-pressed={savedOnly}
+          className={`flex w-full items-center justify-center gap-2 rounded-xl border py-2.5 text-xs font-semibold transition ${
+            savedOnly
+              ? "border-ink bg-ink text-surface shadow-xs"
+              : "border-stone-border bg-surface text-ink-secondary hover:border-bronze hover:text-ink"
+          }`}
+        >
+          <Bookmark className={`h-3.5 w-3.5 ${savedOnly ? "fill-current" : "text-bronze"}`} />
+          {savedOnly ? "Showing Saved Quotes · Tap for All" : "Saved Quotes"}
+        </button>
       </section>
 
       {/* Lock Screen Series Promo */}
@@ -278,6 +228,16 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
         </button>
       </section>
 
+      {/* Prominent Standalone Shuffle Button */}
+      <button
+        type="button"
+        onClick={() => setShuffleSeed((s) => s + 1)}
+        className="flex w-full items-center justify-center gap-2 rounded-xl border border-stone-border bg-surface py-3 text-xs font-bold tracking-[0.06em] text-ink uppercase shadow-[0_2px_8px_rgba(35,31,27,0.03)] transition hover:border-bronze active:scale-[0.99]"
+      >
+        <Shuffle className="h-4 w-4 text-bronze" />
+        Shuffle Quotes
+      </button>
+
       {/* Quote Cards */}
       <section className="space-y-4">
         {displayedQuotes.length === 0 ? (
@@ -300,9 +260,11 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-full bg-stone-recessed font-serif text-xs font-semibold text-bronze">
-                      {quote.philosopherShortName.slice(0, 1)}
-                    </div>
+                    <PhilosopherAvatar
+                      slug={quote.philosopherSlug}
+                      name={quote.philosopherName}
+                      className="h-9 w-9 shrink-0 rounded-full border border-stone-border"
+                    />
                     <div>
                       <div className="flex items-center gap-1.5 text-sm font-semibold text-ink">
                         {quote.philosopherName}
@@ -332,19 +294,6 @@ export const QuotesScreen: React.FC<QuotesScreenProps> = ({
                 <blockquote className="mt-4 font-serif text-[21px] leading-[1.35] text-ink">
                   “{quote.body}”
                 </blockquote>
-
-                <div className="mt-4 flex flex-wrap gap-1.5">
-                  {quote.tags.map((tag) => (
-                    <button
-                      key={tag.id}
-                      type="button"
-                      onClick={() => onSelectTag(selectedTag === tag.slug ? "" : tag.slug)}
-                      className="rounded-md bg-stone-recessed px-2.5 py-1 text-[11px] font-semibold text-bronze transition hover:bg-terracotta-wash"
-                    >
-                      #{tag.name}
-                    </button>
-                  ))}
-                </div>
 
                 <div className="mt-4 flex items-center justify-between border-t border-stone-border/70 pt-3">
                   <div className="flex items-center gap-3 text-ink-secondary">

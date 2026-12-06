@@ -1,7 +1,7 @@
 import React, { useEffect } from "react";
 import { ArrowRight, BookOpen, Bookmark, Quote, ScrollText, X } from "lucide-react";
 import type { PassageDetailDto, PhilosopherDetailResponseDto } from "../types/api";
-import { ClassicalBustAvatar } from "./ClassicalArtwork";
+import { PhilosopherAvatar } from "./PhilosopherAvatar";
 
 interface PhilosopherProfileSheetProps {
   detail: PhilosopherDetailResponseDto | null;
@@ -48,7 +48,11 @@ export const PhilosopherProfileSheet: React.FC<PhilosopherProfileSheetProps> = (
         <div className="border-b border-stone-border bg-parchment px-6 pt-5 pb-4">
           <div className="flex items-start justify-between gap-3">
             <div className="flex items-start gap-3.5">
-              <ClassicalBustAvatar className="h-14 w-14 shrink-0 rounded-2xl border border-stone-border" />
+              <PhilosopherAvatar
+                slug={philosopher.slug}
+                name={philosopher.name}
+                className="h-14 w-14 shrink-0 rounded-2xl border border-stone-border"
+              />
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="rounded-full bg-terracotta-wash px-2.5 py-0.5 text-[9px] font-bold tracking-[0.08em] text-bronze uppercase">

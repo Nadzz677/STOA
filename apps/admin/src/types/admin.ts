@@ -5,7 +5,6 @@ export type AdminSection =
   | "quotes"
   | "philosophers"
   | "anthologies"
-  | "tags"
   | "audit";
 
 export interface AdminAuthUser {
