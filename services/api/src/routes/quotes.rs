@@ -34,7 +34,6 @@ pub async fn get_quotes(
     Query(params): Query<QuotesQuery>,
 ) -> Result<Json<QuotesResponseDto>, AppError> {
     let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-    let user = fetch_user_header(&state.db, user_id).await?;
 
     let philosopher_slug = params
         .philosopher
@@ -63,72 +62,58 @@ pub async fn get_quotes(
         .map(|m| m.eq_ignore_ascii_case("saved"))
         .unwrap_or(false);
 
-    let total_row = sqlx::query!(r#"SELECT COUNT(*) AS "count!: i64" FROM quotes"#)
-        .fetch_one(&state.db)
-        .await?;
+    let user_fut = fetch_user_header(&state.db, user_id);
 
-    let philosopher_rows = sqlx::query!(
-        r#"
+    let total_fut = async {
+        sqlx::query!(r#"SELECT COUNT(*) AS "count!: i64" FROM quotes"#)
+            .fetch_one(&state.db)
+            .await
+            .map_err(AppError::from)
+    };
+
+    let philosophers_fut = async {
+        sqlx::query!(
+            r#"
         SELECT id, slug, short_name
         FROM philosophers
         ORDER BY sort_year ASC, id ASC
         "#
-    )
-    .fetch_all(&state.db)
-    .await?;
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let philosophers = philosopher_rows
-        .into_iter()
-        .map(|p| PhilosopherChipDto {
-            id: p.id,
-            slug: p.slug,
-            short_name: p.short_name,
-        })
-        .collect();
-
-    let tag_rows = sqlx::query!(
-        r#"
+    let tags_fut = async {
+        sqlx::query!(
+            r#"
         SELECT id, slug, name, category
         FROM tags
         ORDER BY id ASC
         "#
-    )
-    .fetch_all(&state.db)
-    .await?;
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let tags = tag_rows
-        .into_iter()
-        .map(|t| TagDto {
-            id: t.id,
-            slug: t.slug,
-            name: t.name,
-            category: t.category,
-        })
-        .collect();
-
-    let quote_tag_rows = sqlx::query!(
-        r#"
+    let quote_tags_fut = async {
+        sqlx::query!(
+            r#"
         SELECT qt.quote_id, t.id, t.slug, t.name, t.category
         FROM quote_tags qt
         INNER JOIN tags t ON t.id = qt.tag_id
         ORDER BY t.id ASC
         "#
-    )
-    .fetch_all(&state.db)
-    .await?;
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let mut tags_by_quote: HashMap<u64, Vec<TagDto>> = HashMap::new();
-    for row in quote_tag_rows {
-        tags_by_quote.entry(row.quote_id).or_default().push(TagDto {
-            id: row.id,
-            slug: row.slug,
-            name: row.name,
-            category: row.category,
-        });
-    }
-
-    let quote_rows = sqlx::query!(
-        r#"
+    let quotes_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             q.id,
             q.philosopher_id,
@@ -161,19 +146,60 @@ pub async fn get_quotes(
           AND (? IS NULL OR q.body LIKE ? ESCAPE '\\' OR q.citation LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')
         ORDER BY q.favorites_count DESC, q.id ASC
         "#,
-        user_id,
-        philosopher_slug,
-        philosopher_slug,
-        saved_only,
-        tag_slug,
-        tag_slug,
-        search_like,
-        search_like,
-        search_like,
-        search_like
-    )
-    .fetch_all(&state.db)
-    .await?;
+            user_id,
+            philosopher_slug,
+            philosopher_slug,
+            saved_only,
+            tag_slug,
+            tag_slug,
+            search_like,
+            search_like,
+            search_like,
+            search_like
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (user, total_row, philosopher_rows, tag_rows, quote_tag_rows, quote_rows) =
+        tokio::try_join!(
+            user_fut,
+            total_fut,
+            philosophers_fut,
+            tags_fut,
+            quote_tags_fut,
+            quotes_fut
+        )?;
+
+    let philosophers = philosopher_rows
+        .into_iter()
+        .map(|p| PhilosopherChipDto {
+            id: p.id,
+            slug: p.slug,
+            short_name: p.short_name,
+        })
+        .collect();
+
+    let tags = tag_rows
+        .into_iter()
+        .map(|t| TagDto {
+            id: t.id,
+            slug: t.slug,
+            name: t.name,
+            category: t.category,
+        })
+        .collect();
+
+    let mut tags_by_quote: HashMap<u64, Vec<TagDto>> = HashMap::new();
+    for row in quote_tag_rows {
+        tags_by_quote.entry(row.quote_id).or_default().push(TagDto {
+            id: row.id,
+            slug: row.slug,
+            name: row.name,
+            category: row.category,
+        });
+    }
 
     let quotes = quote_rows
         .into_iter()

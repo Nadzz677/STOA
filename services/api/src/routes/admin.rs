@@ -187,10 +187,15 @@ async fn sync_archive_display_counts(db: &MySqlPool) -> Result<(), AppError> {
 pub async fn get_admin_overview(
     State(state): State<AppState>,
 ) -> Result<Json<AdminDashboardResponseDto>, AppError> {
+    if let Some(cached) = state.get_cached_admin_overview() {
+        return Ok(Json(cached));
+    }
+
     let today = Utc::now().date_naive();
 
-    let curation_rows = sqlx::query!(
-        r#"
+    let curations_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             dc.id,
             dc.day_number,
@@ -210,9 +215,194 @@ pub async fn get_admin_overview(
         INNER JOIN philosophers p ON p.id = dc.philosopher_id
         ORDER BY dc.publish_date ASC, dc.day_number ASC
         "#
-    )
-    .fetch_all(&state.db)
-    .await?;
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let philosophers_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            id,
+            slug,
+            name,
+            short_name,
+            role_epithet,
+            era,
+            era_label,
+            origin_city,
+            lifespan,
+            sort_year,
+            bio,
+            core_focus,
+            spotlight_quote,
+            spotlight_quote_ref,
+            masterpiece_label,
+            masterpiece_title,
+            masterpiece_meta,
+            avatar_url,
+            books_display_count,
+            passages_display_count,
+            quotes_display_count,
+            is_spotlight AS "is_spotlight: bool"
+        FROM philosophers
+        ORDER BY sort_year ASC, id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let works_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            w.id,
+            w.slug,
+            w.title,
+            w.philosopher_id,
+            ph.name AS philosopher_name,
+            w.work_type_badge,
+            w.synopsis,
+            w.category,
+            w.cover_theme,
+            w.total_passages,
+            w.is_canonical AS "is_canonical: bool"
+        FROM works w
+        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+        ORDER BY w.id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let passages_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            pa.id,
+            pa.work_id,
+            w.title AS work_title,
+            ph.name AS philosopher_name,
+            pa.section_ref,
+            pa.title,
+            pa.excerpt,
+            pa.body_text,
+            pa.estimated_read_minutes,
+            pa.audio_duration_seconds,
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
+        FROM passages pa
+        INNER JOIN works w ON w.id = pa.work_id
+        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+        ORDER BY pa.work_id ASC, pa.sequence_order ASC, pa.id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let quote_tags_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT qt.quote_id, t.id, t.slug, t.name, t.category
+        FROM quote_tags qt
+        INNER JOIN tags t ON t.id = qt.tag_id
+        ORDER BY t.id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let quotes_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            q.id,
+            q.philosopher_id,
+            q.work_id,
+            p.slug AS philosopher_slug,
+            p.name AS philosopher_name,
+            p.short_name AS philosopher_short_name,
+            q.citation,
+            q.source_subtitle,
+            q.body,
+            q.virtue,
+            q.virtue_greek,
+            q.audio_duration_seconds,
+            q.favorites_count,
+            q.is_editors_axiom AS "is_editors_axiom: bool"
+        FROM quotes q
+        INNER JOIN philosophers p ON p.id = q.philosopher_id
+        ORDER BY q.id DESC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let anthologies_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count, sort_order
+        FROM anthologies
+        ORDER BY sort_order ASC, id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let tags_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            t.id,
+            t.slug,
+            t.name,
+            t.category,
+            COUNT(qt.quote_id) AS "usage_count!: i64"
+        FROM tags t
+        LEFT JOIN quote_tags qt ON qt.tag_id = t.id
+        GROUP BY t.id, t.slug, t.name, t.category
+        ORDER BY t.id ASC
+        "#
+        )
+        .fetch_all(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (
+        curation_rows,
+        philosopher_rows,
+        work_rows,
+        passage_rows,
+        quote_tag_rows,
+        quote_rows,
+        anthology_rows,
+        tag_rows,
+    ) = tokio::try_join!(
+        curations_fut,
+        philosophers_fut,
+        works_fut,
+        passages_fut,
+        quote_tags_fut,
+        quotes_fut,
+        anthologies_fut,
+        tags_fut
+    )?;
 
     let mut scheduled_days_ahead = 0u32;
     let mut occupied_dates: HashSet<NaiveDate> = HashSet::new();
@@ -248,38 +438,6 @@ pub async fn get_admin_overview(
         next_empty += Duration::days(1);
     }
 
-    let philosopher_rows = sqlx::query!(
-        r#"
-        SELECT
-            id,
-            slug,
-            name,
-            short_name,
-            role_epithet,
-            era,
-            era_label,
-            origin_city,
-            lifespan,
-            sort_year,
-            bio,
-            core_focus,
-            spotlight_quote,
-            spotlight_quote_ref,
-            masterpiece_label,
-            masterpiece_title,
-            masterpiece_meta,
-            avatar_url,
-            books_display_count,
-            passages_display_count,
-            quotes_display_count,
-            is_spotlight AS "is_spotlight: bool"
-        FROM philosophers
-        ORDER BY sort_year ASC, id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
-
     let philosophers: Vec<PhilosopherProfileDto> = philosopher_rows
         .into_iter()
         .map(|p| PhilosopherProfileDto {
@@ -308,28 +466,6 @@ pub async fn get_admin_overview(
         })
         .collect();
 
-    let work_rows = sqlx::query!(
-        r#"
-        SELECT
-            w.id,
-            w.slug,
-            w.title,
-            w.philosopher_id,
-            ph.name AS philosopher_name,
-            w.work_type_badge,
-            w.synopsis,
-            w.category,
-            w.cover_theme,
-            w.total_passages,
-            w.is_canonical AS "is_canonical: bool"
-        FROM works w
-        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
-        ORDER BY w.id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
-
     let works: Vec<WorkCardDto> = work_rows
         .into_iter()
         .map(|w| WorkCardDto {
@@ -346,31 +482,6 @@ pub async fn get_admin_overview(
             is_canonical: w.is_canonical,
         })
         .collect();
-
-    let passage_rows = sqlx::query!(
-        r#"
-        SELECT
-            pa.id,
-            pa.work_id,
-            w.title AS work_title,
-            ph.name AS philosopher_name,
-            pa.section_ref,
-            pa.title,
-            pa.excerpt,
-            pa.body_text,
-            pa.estimated_read_minutes,
-            pa.audio_duration_seconds,
-            pa.category,
-            pa.sequence_order,
-            pa.is_daily_discourse AS "is_daily_discourse: bool"
-        FROM passages pa
-        INNER JOIN works w ON w.id = pa.work_id
-        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
-        ORDER BY pa.work_id ASC, pa.sequence_order ASC, pa.id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
 
     let passages: Vec<PassageDetailDto> = passage_rows
         .into_iter()
@@ -391,17 +502,6 @@ pub async fn get_admin_overview(
         })
         .collect();
 
-    let quote_tag_rows = sqlx::query!(
-        r#"
-        SELECT qt.quote_id, t.id, t.slug, t.name, t.category
-        FROM quote_tags qt
-        INNER JOIN tags t ON t.id = qt.tag_id
-        ORDER BY t.id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
-
     let mut tags_by_quote: HashMap<u64, Vec<TagDto>> = HashMap::new();
     for row in quote_tag_rows {
         tags_by_quote.entry(row.quote_id).or_default().push(TagDto {
@@ -411,31 +511,6 @@ pub async fn get_admin_overview(
             category: row.category,
         });
     }
-
-    let quote_rows = sqlx::query!(
-        r#"
-        SELECT
-            q.id,
-            q.philosopher_id,
-            q.work_id,
-            p.slug AS philosopher_slug,
-            p.name AS philosopher_name,
-            p.short_name AS philosopher_short_name,
-            q.citation,
-            q.source_subtitle,
-            q.body,
-            q.virtue,
-            q.virtue_greek,
-            q.audio_duration_seconds,
-            q.favorites_count,
-            q.is_editors_axiom AS "is_editors_axiom: bool"
-        FROM quotes q
-        INNER JOIN philosophers p ON p.id = q.philosopher_id
-        ORDER BY q.id DESC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
 
     let quotes: Vec<QuoteDto> = quote_rows
         .into_iter()
@@ -462,16 +537,6 @@ pub async fn get_admin_overview(
         })
         .collect();
 
-    let anthology_rows = sqlx::query!(
-        r#"
-        SELECT id, slug, title, subtitle_meta, description, icon_key, curated_count, sort_order
-        FROM anthologies
-        ORDER BY sort_order ASC, id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
-
     let anthologies: Vec<AnthologyCardDto> = anthology_rows
         .into_iter()
         .map(|a| AnthologyCardDto {
@@ -485,23 +550,6 @@ pub async fn get_admin_overview(
             sort_order: a.sort_order,
         })
         .collect();
-
-    let tag_rows = sqlx::query!(
-        r#"
-        SELECT
-            t.id,
-            t.slug,
-            t.name,
-            t.category,
-            COUNT(qt.quote_id) AS "usage_count!: i64"
-        FROM tags t
-        LEFT JOIN quote_tags qt ON qt.tag_id = t.id
-        GROUP BY t.id, t.slug, t.name, t.category
-        ORDER BY t.id ASC
-        "#
-    )
-    .fetch_all(&state.db)
-    .await?;
 
     let tags: Vec<AdminTagDto> = tag_rows
         .into_iter()
@@ -525,7 +573,7 @@ pub async fn get_admin_overview(
         total_tags: tags.len() as u32,
     };
 
-    Ok(Json(AdminDashboardResponseDto {
+    let response = AdminDashboardResponseDto {
         metrics,
         curations,
         philosophers,
@@ -534,7 +582,9 @@ pub async fn get_admin_overview(
         quotes,
         anthologies,
         tags,
-    }))
+    };
+    state.set_cached_admin_overview(response.clone());
+    Ok(Json(response))
 }
 
 async fn fetch_curation_by_id(db: &MySqlPool, id: u64) -> Result<DailyCurationDto, AppError> {
@@ -644,6 +694,7 @@ pub async fn create_curation(
         Some(&created.discourse_title),
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -724,6 +775,7 @@ pub async fn update_curation(
         Some(&updated.discourse_title),
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -750,6 +802,7 @@ pub async fn delete_curation(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -841,6 +894,7 @@ pub async fn create_work(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -905,6 +959,7 @@ pub async fn update_work(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -932,6 +987,7 @@ pub async fn delete_work(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -1007,6 +1063,7 @@ pub async fn create_quote(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -1099,6 +1156,7 @@ pub async fn update_quote(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -1196,6 +1254,7 @@ pub async fn delete_quote(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -1246,6 +1305,7 @@ pub async fn create_passage(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -1311,6 +1371,7 @@ pub async fn update_passage(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -1384,6 +1445,7 @@ pub async fn delete_passage(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -1478,6 +1540,7 @@ pub async fn create_philosopher(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -1596,6 +1659,7 @@ pub async fn update_philosopher(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -1671,6 +1735,7 @@ pub async fn delete_philosopher(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -1738,6 +1803,7 @@ pub async fn create_anthology(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -1819,6 +1885,7 @@ pub async fn update_anthology(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(updated))
 }
 
@@ -1845,6 +1912,7 @@ pub async fn delete_anthology(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -1892,6 +1960,7 @@ pub async fn create_tag(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(created))
 }
 
@@ -1918,6 +1987,7 @@ pub async fn delete_tag(
         None,
     )
     .await;
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -2225,6 +2295,7 @@ pub async fn discard_staged_change(
     )
     .await;
 
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -2257,6 +2328,7 @@ pub async fn discard_all_staged_changes(
         .await;
     }
 
+    state.invalidate_catalog_cache();
     Ok(Json(DeleteResponseDto { ok: true }))
 }
 
@@ -2492,5 +2564,6 @@ pub async fn publish_staged_changes(
     )
     .await;
 
+    state.invalidate_catalog_cache();
     Ok(Json(PublishStagedResponseDto { published_count }))
 }

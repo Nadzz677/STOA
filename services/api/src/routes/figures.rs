@@ -31,9 +31,6 @@ pub async fn get_figures(
     headers: HeaderMap,
     Query(params): Query<FiguresQuery>,
 ) -> Result<Json<FiguresResponseDto>, AppError> {
-    let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-    let user = fetch_user_header(&state.db, user_id).await?;
-
     let era_filter = params
         .era
         .as_deref()
@@ -45,8 +42,18 @@ pub async fn get_figures(
         })
         .map(|s| s.to_uppercase());
 
-    let rows = sqlx::query!(
-        r#"
+    let (user, all_profiles) = if let Some(cached) = state.get_cached_figures_all() {
+        let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
+        let user = fetch_user_header(&state.db, user_id).await?;
+        (user, cached)
+    } else {
+        let user_fut = async {
+            let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
+            fetch_user_header(&state.db, user_id).await
+        };
+        let rows_fut = async {
+            sqlx::query!(
+                r#"
         SELECT
             id,
             slug,
@@ -73,25 +80,16 @@ pub async fn get_figures(
         FROM philosophers
         ORDER BY sort_year ASC, id ASC
         "#
-    )
-    .fetch_all(&state.db)
-    .await?;
+            )
+            .fetch_all(&state.db)
+            .await
+            .map_err(AppError::from)
+        };
 
-    let mut early_stoa = 0u32;
-    let mut middle_stoa = 0u32;
-    let mut late_roman = 0u32;
-
-    let all_profiles: Vec<PhilosopherProfileDto> = rows
-        .into_iter()
-        .map(|p| {
-            match p.era.as_str() {
-                "EARLY_STOA" => early_stoa += 1,
-                "MIDDLE_STOA" => middle_stoa += 1,
-                "LATE_ROMAN" => late_roman += 1,
-                _ => {}
-            }
-
-            PhilosopherProfileDto {
+        let (user, rows) = tokio::try_join!(user_fut, rows_fut)?;
+        let profiles: Vec<PhilosopherProfileDto> = rows
+            .into_iter()
+            .map(|p| PhilosopherProfileDto {
                 id: p.id,
                 slug: p.slug,
                 name: p.name,
@@ -114,9 +112,24 @@ pub async fn get_figures(
                 passages_display_count: p.passages_display_count,
                 quotes_display_count: p.quotes_display_count,
                 is_spotlight: p.is_spotlight,
-            }
-        })
-        .collect();
+            })
+            .collect();
+        state.set_cached_figures_all(profiles.clone());
+        (user, profiles)
+    };
+
+    let mut early_stoa = 0u32;
+    let mut middle_stoa = 0u32;
+    let mut late_roman = 0u32;
+
+    for p in &all_profiles {
+        match p.era.as_str() {
+            "EARLY_STOA" => early_stoa += 1,
+            "MIDDLE_STOA" => middle_stoa += 1,
+            "LATE_ROMAN" => late_roman += 1,
+            _ => {}
+        }
+    }
 
     let spotlight_sage = all_profiles.iter().find(|p| p.is_spotlight).cloned();
     let spotlight_id = spotlight_sage.as_ref().map(|p| p.id);

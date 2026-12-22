@@ -22,6 +22,8 @@ import type {
   WorkCardDto,
 } from "../types/admin";
 
+import { clearAdminCache } from "./cache";
+
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim().replace(/\/$/, "");
   if (configured) return configured;
@@ -65,13 +67,22 @@ export function clearAdminToken(): void {
   } catch {
     // ignore storage errors
   }
+  clearAdminCache();
+}
+
+export function warmUpAdminApi(): void {
+  try {
+    void fetch(`${API_BASE_URL}/health`, { method: "GET" }).catch(() => {});
+  } catch {
+    // ignore warm-up errors
+  }
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   const token = getAdminToken();
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
-    signal: init?.signal ?? AbortSignal.timeout(15_000),
+    signal: init?.signal ?? AbortSignal.timeout(30_000),
     headers: {
       Accept: "application/json",
       ...(init?.body ? { "Content-Type": "application/json" } : {}),

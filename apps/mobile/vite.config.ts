@@ -9,6 +9,16 @@ export default defineConfig(({ mode }) => {
   return {
     plugins: [react(), tailwindcss()],
     clearScreen: false,
+    build: {
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            "react-vendor": ["react", "react-dom"],
+            icons: ["lucide-react"],
+          },
+        },
+      },
+    },
     server: {
       port: 5173,
       strictPort: true,

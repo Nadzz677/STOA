@@ -50,11 +50,13 @@ pub async fn get_today(
     headers: HeaderMap,
 ) -> Result<Json<TodayResponseDto>, AppError> {
     let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
-    let user = fetch_user_header(&state.db, user_id).await?;
     let today = Utc::now().date_naive();
 
-    let axiom_row = sqlx::query!(
-        r#"
+    let user_fut = fetch_user_header(&state.db, user_id);
+
+    let axiom_fut = async {
+        sqlx::query!(
+            r#"
         SELECT
             q.id,
             q.philosopher_id,
@@ -77,32 +79,134 @@ pub async fn get_today(
         ORDER BY q.is_daily_axiom DESC, q.id ASC
         LIMIT 1
         "#,
-        user_id
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Daily axiom not found".to_string()))?;
+            user_id
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
 
-    let axiom_tags = sqlx::query!(
-        r#"
+    let discourse_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            pa.id,
+            pa.work_id,
+            w.title AS work_title,
+            ph.name AS philosopher_name,
+            pa.section_ref,
+            pa.title,
+            pa.excerpt,
+            pa.body_text,
+            pa.estimated_read_minutes,
+            pa.audio_duration_seconds,
+            pa.category,
+            pa.sequence_order,
+            pa.is_daily_discourse AS "is_daily_discourse: bool"
+        FROM passages pa
+        INNER JOIN works w ON w.id = pa.work_id
+        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+        ORDER BY pa.is_daily_discourse DESC, pa.id ASC
+        LIMIT 1
+        "#
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let curation_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            dc.virtue,
+            dc.virtue_greek,
+            dc.philosopher_id,
+            p.slug AS philosopher_slug,
+            p.name AS philosopher_name,
+            p.short_name AS philosopher_short_name,
+            dc.work_id,
+            w.title AS work_title,
+            dc.source_citation,
+            dc.axiom_text,
+            dc.discourse_title,
+            dc.discourse_body,
+            dc.estimated_read_minutes
+        FROM daily_curations dc
+        INNER JOIN philosophers p ON p.id = dc.philosopher_id
+        LEFT JOIN works w ON w.id = dc.work_id
+        WHERE dc.status = 'PUBLISHED'
+          AND dc.publish_date <= ?
+        ORDER BY dc.publish_date DESC, dc.id DESC
+        LIMIT 1
+        "#,
+            today
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let journal_fut = async {
+        sqlx::query!(
+            r#"
+        SELECT
+            entry_date,
+            routine_type,
+            prompt_text,
+            controlled_reactions AS "controlled_reactions: bool",
+            controlled_intentions AS "controlled_intentions: bool",
+            controlled_efforts AS "controlled_efforts: bool",
+            reactions_note,
+            intentions_note,
+            efforts_note,
+            general_reflection
+        FROM journal_entries
+        WHERE user_id = ?
+          AND entry_date = ?
+        ORDER BY id DESC
+        LIMIT 1
+        "#,
+            user_id,
+            today
+        )
+        .fetch_optional(&state.db)
+        .await
+        .map_err(AppError::from)
+    };
+
+    let (user, maybe_axiom, maybe_discourse, published_curation, journal_row) =
+        tokio::try_join!(user_fut, axiom_fut, discourse_fut, curation_fut, journal_fut)?;
+
+    let axiom_row = maybe_axiom
+        .ok_or_else(|| AppError::NotFound("Daily axiom not found".to_string()))?;
+    let discourse_row = maybe_discourse
+        .ok_or_else(|| AppError::NotFound("Daily discourse not found".to_string()))?;
+
+    let axiom_tags = if published_curation.is_some() {
+        Vec::new()
+    } else {
+        sqlx::query!(
+            r#"
         SELECT t.id, t.slug, t.name, t.category
         FROM quote_tags qt
         INNER JOIN tags t ON t.id = qt.tag_id
         WHERE qt.quote_id = ?
         ORDER BY t.id ASC
         "#,
-        axiom_row.id
-    )
-    .fetch_all(&state.db)
-    .await?
-    .into_iter()
-    .map(|t| TagDto {
-        id: t.id,
-        slug: t.slug,
-        name: t.name,
-        category: t.category,
-    })
-    .collect();
+            axiom_row.id
+        )
+        .fetch_all(&state.db)
+        .await?
+        .into_iter()
+        .map(|t| TagDto {
+            id: t.id,
+            slug: t.slug,
+            name: t.name,
+            category: t.category,
+        })
+        .collect()
+    };
 
     let mut virtue_name = axiom_row.virtue.clone();
     let mut virtue_greek = axiom_row.virtue_greek.clone();
@@ -126,33 +230,6 @@ pub async fn get_today(
         tags: axiom_tags,
     };
 
-    let discourse_row = sqlx::query!(
-        r#"
-        SELECT
-            pa.id,
-            pa.work_id,
-            w.title AS work_title,
-            ph.name AS philosopher_name,
-            pa.section_ref,
-            pa.title,
-            pa.excerpt,
-            pa.body_text,
-            pa.estimated_read_minutes,
-            pa.audio_duration_seconds,
-            pa.category,
-            pa.sequence_order,
-            pa.is_daily_discourse AS "is_daily_discourse: bool"
-        FROM passages pa
-        INNER JOIN works w ON w.id = pa.work_id
-        INNER JOIN philosophers ph ON ph.id = w.philosopher_id
-        ORDER BY pa.is_daily_discourse DESC, pa.id ASC
-        LIMIT 1
-        "#
-    )
-    .fetch_optional(&state.db)
-    .await?
-    .ok_or_else(|| AppError::NotFound("Daily discourse not found".to_string()))?;
-
     let mut daily_discourse = PassageDetailDto {
         id: discourse_row.id,
         work_id: discourse_row.work_id,
@@ -168,35 +245,6 @@ pub async fn get_today(
         sequence_order: discourse_row.sequence_order,
         is_daily_discourse: discourse_row.is_daily_discourse,
     };
-
-    let published_curation = sqlx::query!(
-        r#"
-        SELECT
-            dc.virtue,
-            dc.virtue_greek,
-            dc.philosopher_id,
-            p.slug AS philosopher_slug,
-            p.name AS philosopher_name,
-            p.short_name AS philosopher_short_name,
-            dc.work_id,
-            w.title AS work_title,
-            dc.source_citation,
-            dc.axiom_text,
-            dc.discourse_title,
-            dc.discourse_body,
-            dc.estimated_read_minutes
-        FROM daily_curations dc
-        INNER JOIN philosophers p ON p.id = dc.philosopher_id
-        LEFT JOIN works w ON w.id = dc.work_id
-        WHERE dc.status = 'PUBLISHED'
-          AND dc.publish_date <= ?
-        ORDER BY dc.publish_date DESC, dc.id DESC
-        LIMIT 1
-        "#,
-        today
-    )
-    .fetch_optional(&state.db)
-    .await?;
 
     if let Some(cur) = published_curation {
         virtue_name = cur.virtue.clone();
@@ -230,31 +278,6 @@ pub async fn get_today(
             daily_discourse.work_title = w_title;
         }
     }
-
-    let journal_row = sqlx::query!(
-        r#"
-        SELECT
-            entry_date,
-            routine_type,
-            prompt_text,
-            controlled_reactions AS "controlled_reactions: bool",
-            controlled_intentions AS "controlled_intentions: bool",
-            controlled_efforts AS "controlled_efforts: bool",
-            reactions_note,
-            intentions_note,
-            efforts_note,
-            general_reflection
-        FROM journal_entries
-        WHERE user_id = ?
-          AND entry_date = ?
-        ORDER BY id DESC
-        LIMIT 1
-        "#,
-        user_id,
-        today
-    )
-    .fetch_optional(&state.db)
-    .await?;
 
     let evening_examination = match journal_row {
         Some(j) => EveningExaminationDto {

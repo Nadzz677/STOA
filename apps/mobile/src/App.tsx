@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiHttpError,
   clearAuthToken,
@@ -39,12 +39,7 @@ import type {
 } from "./types/api";
 import { HeaderBar } from "./components/HeaderBar";
 import { BottomTabBar } from "./components/BottomTabBar";
-import { AllCanonicalWorksPage } from "./components/AllCanonicalWorksPage";
-import { CompletedWorksPage } from "./components/CompletedWorksPage";
-import { PassageReaderSheet } from "./components/PassageReaderSheet";
-import { PhilosopherProfileSheet } from "./components/PhilosopherProfileSheet";
-import { ProfileSheet, type ProfileView } from "./components/ProfileSheet";
-import { WallpaperModal } from "./components/WallpaperModal";
+import type { ProfileView } from "./components/ProfileSheet";
 import {
   OnboardingAuthFlow,
   WELCOME_TOUR_STORAGE_KEY,
@@ -53,6 +48,37 @@ import { TodayScreen } from "./screens/TodayScreen";
 import { LibraryScreen } from "./screens/LibraryScreen";
 import { QuotesScreen } from "./screens/QuotesScreen";
 import { FiguresScreen } from "./screens/FiguresScreen";
+
+const loadPassageReaderSheet = () =>
+  import("./components/PassageReaderSheet").then((m) => ({
+    default: m.PassageReaderSheet,
+  }));
+const PassageReaderSheet = lazy(loadPassageReaderSheet);
+const AllCanonicalWorksPage = lazy(() =>
+  import("./components/AllCanonicalWorksPage").then((m) => ({
+    default: m.AllCanonicalWorksPage,
+  }))
+);
+const CompletedWorksPage = lazy(() =>
+  import("./components/CompletedWorksPage").then((m) => ({
+    default: m.CompletedWorksPage,
+  }))
+);
+const PhilosopherProfileSheet = lazy(() =>
+  import("./components/PhilosopherProfileSheet").then((m) => ({
+    default: m.PhilosopherProfileSheet,
+  }))
+);
+const ProfileSheet = lazy(() =>
+  import("./components/ProfileSheet").then((m) => ({
+    default: m.ProfileSheet,
+  }))
+);
+const WallpaperModal = lazy(() =>
+  import("./components/WallpaperModal").then((m) => ({
+    default: m.WallpaperModal,
+  }))
+);
 
 function useDebouncedValue<T>(value: T, delayMs: number): T {
   const [debounced, setDebounced] = useState(value);
@@ -76,18 +102,42 @@ export function App({
 }: AppProps = {}) {
   const [activeTab, setActiveTab] = useState<TabKey>("today");
   const [authVersion, setAuthVersion] = useState(0);
-  const [authReady, setAuthReady] = useState(() => previewMode);
-  const [isAuthenticated, setIsAuthenticated] = useState(() => previewMode);
+  const [authReady, setAuthReady] = useState(() => {
+    if (previewMode) return true;
+    const cached = getCachedProfile();
+    return Boolean(!hasAuthToken() || (cached && !cached.user.isGuest));
+  });
+  const [isAuthenticated, setIsAuthenticated] = useState(() => {
+    if (previewMode) return true;
+    const cached = getCachedProfile();
+    return Boolean(hasAuthToken() && cached && !cached.user.isGuest);
+  });
   const [syncNonce, setSyncNonce] = useState(0);
   const [dataSource, setDataSource] = useState<"connecting" | "live" | "seed">("connecting");
   const retryCountRef = useRef(0);
   const lastFocusSyncRef = useRef(0);
   const workRequestIdRef = useRef(0);
   const prefetchedSlugsRef = useRef(new Set<string>());
+  const hasBootStaggeredRef = useRef(false);
 
-  const [todayData, setTodayData] = useState<TodayResponseDto>(
-    () => getCachedToday() ?? buildSeedToday()
-  );
+  const [todayData, setTodayData] = useState<TodayResponseDto>(() => {
+    const base = getCachedToday() ?? buildSeedToday();
+    const cachedProfile = getCachedProfile();
+    if (!previewMode && cachedProfile && !cachedProfile.user.isGuest) {
+      return {
+        ...base,
+        user: {
+          id: cachedProfile.user.id,
+          displayName: cachedProfile.user.displayName,
+          stoicStateBadge: cachedProfile.user.stoicStateBadge,
+          currentStreakDays: cachedProfile.user.currentStreakDays,
+          longestStreakDays: cachedProfile.user.longestStreakDays,
+          avatarUrl: cachedProfile.user.avatarUrl,
+        },
+      };
+    }
+    return base;
+  });
   const [libraryData, setLibraryData] = useState<LibraryResponseDto>(
     () => getCachedLibrary() ?? buildSeedLibrary()
   );
@@ -174,8 +224,21 @@ export function App({
         if (cancelled) return;
         if (!res.data.user.isGuest) {
           setProfileData(res.data);
+          setTodayData((prev) => ({
+            ...prev,
+            user: {
+              id: res.data.user.id,
+              displayName: res.data.user.displayName,
+              stoicStateBadge: res.data.user.stoicStateBadge,
+              currentStreakDays: res.data.user.currentStreakDays,
+              longestStreakDays: res.data.user.longestStreakDays,
+              avatarUrl: res.data.user.avatarUrl,
+            },
+          }));
           setIsAuthenticated(true);
         } else {
+          // If server returned guest (live 401 fallback handled by unauthorizedListener)
+          // or offline seed, preserve cached session when offline.
           const cached = res.source === "seed" ? getCachedProfile() : null;
           if (cached && !cached.user.isGuest) {
             setProfileData(cached);
@@ -188,9 +251,15 @@ export function App({
         }
       } catch {
         if (!cancelled) {
-          clearAuthToken();
-          setProfileData(null);
-          setIsAuthenticated(false);
+          const cached = getCachedProfile();
+          if (hasAuthToken() && cached && !cached.user.isGuest) {
+            setProfileData(cached);
+            setIsAuthenticated(true);
+          } else {
+            clearAuthToken();
+            setProfileData(null);
+            setIsAuthenticated(false);
+          }
         }
       } finally {
         if (!cancelled) {
@@ -279,9 +348,13 @@ export function App({
     });
   }, []);
 
-  // Warm up API connection on app mount
+  // Warm up API connection and prefetch reader chunk on idle
   useEffect(() => {
     warmUpApi();
+    const timer = window.setTimeout(() => {
+      void loadPassageReaderSheet();
+    }, 600);
+    return () => window.clearTimeout(timer);
   }, []);
 
   // Re-sync live database automatically on focus, foreground resume, or reconnect
@@ -345,30 +418,45 @@ export function App({
   useEffect(() => {
     if (!previewMode && !isAuthenticated) return;
     const controller = new AbortController();
-    stoaApi
-      .getLibrary({ category: libraryCategory, q: debouncedLibraryQuery }, controller.signal)
-      .then((res) => {
-        setLibraryData(res.data);
-        recordSource(res.source);
-        if (libraryCategory === "ALL" && !debouncedLibraryQuery.trim()) {
-          setAllWorksList(res.data.canonicalWorks);
-        }
-        if (res.source === "live") {
-          const topSlugs = res.data.canonicalWorks
-            .slice(0, 4)
-            .map((w) => w.slug)
-            .filter((s) => !prefetchedSlugsRef.current.has(s));
-          if (topSlugs.length > 0) {
-            for (const s of topSlugs) prefetchedSlugsRef.current.add(s);
-            window.setTimeout(() => {
-              void stoaApi.prefetchWorkReaders(topSlugs);
-            }, 350);
+    const run = () => {
+      stoaApi
+        .getLibrary({ category: libraryCategory, q: debouncedLibraryQuery }, controller.signal)
+        .then((res) => {
+          setLibraryData(res.data);
+          recordSource(res.source);
+          if (libraryCategory === "ALL" && !debouncedLibraryQuery.trim()) {
+            setAllWorksList(res.data.canonicalWorks);
           }
-        }
-      })
-      .catch(() => {
-        // Ignore aborts
-      });
+          if (res.source === "live") {
+            const topSlugs = res.data.canonicalWorks
+              .slice(0, 4)
+              .map((w) => w.slug)
+              .filter((s) => !prefetchedSlugsRef.current.has(s));
+            if (topSlugs.length > 0) {
+              for (const s of topSlugs) prefetchedSlugsRef.current.add(s);
+              window.setTimeout(() => {
+                void stoaApi.prefetchWorkReaders(topSlugs);
+              }, 350);
+            }
+          }
+        })
+        .catch(() => {
+          // Ignore aborts
+        });
+    };
+
+    const shouldStagger =
+      !hasBootStaggeredRef.current &&
+      activeTab !== "library" &&
+      Boolean(getCachedLibrary());
+    if (shouldStagger) {
+      const timer = window.setTimeout(run, 120);
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+    run();
     return () => controller.abort();
   }, [
     previewMode,
@@ -402,6 +490,19 @@ export function App({
   useEffect(() => {
     if (!previewMode && !isAuthenticated) return;
     const controller = new AbortController();
+    const shouldStagger =
+      !hasBootStaggeredRef.current &&
+      activeTab !== "quotes" &&
+      Boolean(getCachedQuotes());
+    if (shouldStagger) {
+      const timer = window.setTimeout(() => {
+        reloadQuotes(controller.signal).catch(() => {});
+      }, 150);
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
     reloadQuotes(controller.signal).catch(() => {
       // Ignore aborts
     });
@@ -411,15 +512,30 @@ export function App({
   useEffect(() => {
     if (!previewMode && !isAuthenticated) return;
     const controller = new AbortController();
-    stoaApi
-      .getFigures({ era: figuresEra, q: debouncedFiguresQuery }, controller.signal)
-      .then((res) => {
-        setFiguresData(res.data);
-        recordSource(res.source);
-      })
-      .catch(() => {
-        // Ignore aborts
-      });
+    const run = () => {
+      hasBootStaggeredRef.current = true;
+      stoaApi
+        .getFigures({ era: figuresEra, q: debouncedFiguresQuery }, controller.signal)
+        .then((res) => {
+          setFiguresData(res.data);
+          recordSource(res.source);
+        })
+        .catch(() => {
+          // Ignore aborts
+        });
+    };
+    const shouldStagger =
+      !hasBootStaggeredRef.current &&
+      activeTab !== "figures" &&
+      Boolean(getCachedFigures());
+    if (shouldStagger) {
+      const timer = window.setTimeout(run, 180);
+      return () => {
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }
+    run();
     return () => controller.abort();
   }, [previewMode, isAuthenticated, figuresEra, debouncedFiguresQuery, authVersion, syncNonce, recordSource]);
 
@@ -874,50 +990,52 @@ export function App({
 
       <BottomTabBar activeTab={activeTab} onSelectTab={handleSelectTab} />
 
-      <AllCanonicalWorksPage
-        open={allWorksOpen}
-        previewMode={previewMode}
-        works={allWorksList}
-        completedWorkIds={new Set((libraryData.completedWorks ?? []).map((w) => w.id))}
-        categories={libraryData.categories}
-        initialCategory={libraryCategory}
-        initialQuery={libraryQuery}
-        onClose={() => setAllWorksOpen(false)}
-        onOpenWork={(slug) => void handleOpenWork(slug)}
-      />
+      <Suspense fallback={null}>
+        <AllCanonicalWorksPage
+          open={allWorksOpen}
+          previewMode={previewMode}
+          works={allWorksList}
+          completedWorkIds={new Set((libraryData.completedWorks ?? []).map((w) => w.id))}
+          categories={libraryData.categories}
+          initialCategory={libraryCategory}
+          initialQuery={libraryQuery}
+          onClose={() => setAllWorksOpen(false)}
+          onOpenWork={(slug) => void handleOpenWork(slug)}
+        />
 
-      <CompletedWorksPage
-        open={completedWorksOpen}
-        previewMode={previewMode}
-        works={libraryData.completedWorks ?? []}
-        onClose={() => setCompletedWorksOpen(false)}
-        onOpenWork={(slug) => void handleOpenWork(slug)}
-      />
+        <CompletedWorksPage
+          open={completedWorksOpen}
+          previewMode={previewMode}
+          works={libraryData.completedWorks ?? []}
+          onClose={() => setCompletedWorksOpen(false)}
+          onOpenWork={(slug) => void handleOpenWork(slug)}
+        />
 
-      <PassageReaderSheet
-        session={readerSession}
-        previewMode={previewMode}
-        onClose={() => setReaderSession(null)}
-        onMarkComplete={handleMarkReadingComplete}
-      />
-      <PhilosopherProfileSheet
-        detail={figureDetail}
-        onClose={() => setFigureDetail(null)}
-        onOpenWork={handleOpenWork}
-        onOpenPassage={handleOpenSinglePassage}
-        onNavigateQuotes={handleNavigateQuotesFromFigure}
-        onToggleBookmark={handleToggleBookmark}
-      />
-      <ProfileSheet
-        view={profileView}
-        previewMode={previewMode}
-        profile={profileData}
-        onNavigate={setProfileView}
-        onUpdateProfile={handleUpdateProfile}
-        onAuthSuccess={handleAuthSuccess}
-        onLogout={handleLogout}
-      />
-      <WallpaperModal quote={wallpaperQuote} onClose={() => setWallpaperQuote(null)} />
+        <PassageReaderSheet
+          session={readerSession}
+          previewMode={previewMode}
+          onClose={() => setReaderSession(null)}
+          onMarkComplete={handleMarkReadingComplete}
+        />
+        <PhilosopherProfileSheet
+          detail={figureDetail}
+          onClose={() => setFigureDetail(null)}
+          onOpenWork={handleOpenWork}
+          onOpenPassage={handleOpenSinglePassage}
+          onNavigateQuotes={handleNavigateQuotesFromFigure}
+          onToggleBookmark={handleToggleBookmark}
+        />
+        <ProfileSheet
+          view={profileView}
+          previewMode={previewMode}
+          profile={profileData}
+          onNavigate={setProfileView}
+          onUpdateProfile={handleUpdateProfile}
+          onAuthSuccess={handleAuthSuccess}
+          onLogout={handleLogout}
+        />
+        <WallpaperModal quote={wallpaperQuote} onClose={() => setWallpaperQuote(null)} />
+      </Suspense>
     </div>
   );
 }

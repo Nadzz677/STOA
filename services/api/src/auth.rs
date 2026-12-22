@@ -193,9 +193,16 @@ pub async fn require_admin_middleware(
 }
 
 pub async fn bootstrap_admin_user(db: &MySqlPool, config: &Config) -> Result<(), AppError> {
-    sqlx::query!(r#"DELETE FROM user_sessions WHERE expires_at <= UTC_TIMESTAMP()"#)
-        .execute(db)
-        .await?;
+    // Run expired session cleanup asynchronously so startup binds immediately
+    let cleanup_db = db.clone();
+    tokio::spawn(async move {
+        if let Err(err) = sqlx::query!(r#"DELETE FROM user_sessions WHERE expires_at <= UTC_TIMESTAMP()"#)
+            .execute(&cleanup_db)
+            .await
+        {
+            tracing::warn!(?err, "Background expired session cleanup failed");
+        }
+    });
 
     let (Some(admin_email), Some(admin_password)) =
         (config.admin_email.as_ref(), config.admin_password.as_ref())
@@ -208,9 +215,6 @@ pub async fn bootstrap_admin_user(db: &MySqlPool, config: &Config) -> Result<(),
         tracing::warn!("ADMIN_PASSWORD is shorter than 8 characters; skipping admin bootstrap");
         return Ok(());
     }
-
-    let password_hash = hash_password_async(admin_password.clone()).await?;
-    let today = Utc::now().date_naive();
 
     let existing = sqlx::query!(
         r#"
@@ -226,8 +230,20 @@ pub async fn bootstrap_admin_user(db: &MySqlPool, config: &Config) -> Result<(),
     .await?;
 
     if let Some(row) = existing {
-        sqlx::query!(
-            r#"
+        // Admin already exists: synchronize password/display name in background
+        // so cold starts don't block binding port 8080 on Argon2id hashing.
+        let sync_db = db.clone();
+        let sync_email = admin_email.clone();
+        let sync_password = admin_password.clone();
+        let sync_display_name = config.admin_display_name.clone();
+        let admin_id = row.id;
+        tokio::spawn(async move {
+            let Ok(password_hash) = hash_password_async(sync_password).await else {
+                tracing::warn!(admin_user_id = admin_id, "Failed to hash admin password in background");
+                return;
+            };
+            if let Err(err) = sqlx::query!(
+                r#"
             UPDATE users
             SET email = ?,
                 password_hash = ?,
@@ -235,15 +251,22 @@ pub async fn bootstrap_admin_user(db: &MySqlPool, config: &Config) -> Result<(),
                 display_name = ?
             WHERE id = ?
             "#,
-            admin_email,
-            password_hash,
-            config.admin_display_name,
-            row.id
-        )
-        .execute(db)
-        .await?;
-        tracing::info!(admin_user_id = row.id, "Synchronized bootstrapped ADMIN user");
+                sync_email,
+                password_hash,
+                sync_display_name,
+                admin_id
+            )
+            .execute(&sync_db)
+            .await
+            {
+                tracing::warn!(?err, admin_user_id = admin_id, "Background admin sync failed");
+            } else {
+                tracing::info!(admin_user_id = admin_id, "Synchronized bootstrapped ADMIN user");
+            }
+        });
     } else {
+        let password_hash = hash_password_async(admin_password.clone()).await?;
+        let today = Utc::now().date_naive();
         sqlx::query!(
             r#"
             INSERT INTO users (

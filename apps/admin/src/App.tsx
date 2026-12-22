@@ -20,7 +20,15 @@ import {
   X,
 } from "lucide-react";
 import { setPreviewStagedChanges } from "@stoa-mobile-preview-overlay";
-import { AdminAuthError, adminApi, getAdminToken } from "./lib/api";
+import { AdminAuthError, adminApi, getAdminToken, warmUpAdminApi } from "./lib/api";
+import {
+  ADMIN_CACHE_KEYS,
+  clearAdminCache,
+  getCachedAdminOverview,
+  getCachedAdminStaged,
+  getCachedAdminUser,
+  writeAdminCache,
+} from "./lib/cache";
 import type {
   AdminAuthUser,
   AdminDashboardResponseDto,
@@ -35,11 +43,23 @@ import type {
   UpsertWorkRequest,
 } from "./types/admin";
 import { CurationWorkspace } from "./components/CurationWorkspace";
-import { CatalogWorkspaces } from "./components/CatalogWorkspaces";
-import { AuditLogWorkspace } from "./components/AuditLogWorkspace";
-import { StagedChangesDrawer } from "./components/StagedChangesDrawer";
 
 const StoaLiveApp = lazy(() => import("@stoa-mobile-app"));
+const CatalogWorkspaces = lazy(() =>
+  import("./components/CatalogWorkspaces").then((m) => ({
+    default: m.CatalogWorkspaces,
+  }))
+);
+const AuditLogWorkspace = lazy(() =>
+  import("./components/AuditLogWorkspace").then((m) => ({
+    default: m.AuditLogWorkspace,
+  }))
+);
+const StagedChangesDrawer = lazy(() =>
+  import("./components/StagedChangesDrawer").then((m) => ({
+    default: m.StagedChangesDrawer,
+  }))
+);
 
 const SECTION_TITLES: Record<AdminSection, string> = {
   overview: "Overview & Schedule",
@@ -54,17 +74,27 @@ const SECTION_TITLES: Record<AdminSection, string> = {
 type HealthStatus = "connecting" | "connected" | "offline";
 
 export function App() {
-  const [authUser, setAuthUser] = useState<AdminAuthUser | null>(null);
-  const [authChecking, setAuthChecking] = useState(true);
+  const [authUser, setAuthUser] = useState<AdminAuthUser | null>(() =>
+    getAdminToken() ? getCachedAdminUser() : null
+  );
+  const [authChecking, setAuthChecking] = useState(() => {
+    const token = getAdminToken();
+    if (!token) return false;
+    return !getCachedAdminUser();
+  });
   const [loginIdentifier, setLoginIdentifier] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginBusy, setLoginBusy] = useState(false);
 
   const [section, setSection] = useState<AdminSection>("curations");
-  const [data, setData] = useState<AdminDashboardResponseDto | null>(null);
+  const [data, setData] = useState<AdminDashboardResponseDto | null>(() =>
+    getAdminToken() ? getCachedAdminOverview() : null
+  );
   const [auditLogs, setAuditLogs] = useState<AuditLogEntryDto[]>([]);
-  const [stagedChanges, setStagedChanges] = useState<StagedChangeDto[]>([]);
+  const [stagedChanges, setStagedChanges] = useState<StagedChangeDto[]>(
+    () => (getAdminToken() ? getCachedAdminStaged() : null) ?? []
+  );
   const [stagedDrawerOpen, setStagedDrawerOpen] = useState(false);
   const [publishBusy, setPublishBusy] = useState(false);
   const [healthStatus, setHealthStatus] = useState<HealthStatus>("connecting");
@@ -130,25 +160,35 @@ export function App() {
     };
   }, []);
 
+  const loadAuditLogs = useCallback(async () => {
+    try {
+      const logs = await adminApi.getAuditLogs();
+      setAuditLogs(logs);
+    } catch {
+      // Non-blocking background fetch
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     setHealthStatus("connecting");
     try {
-      const [overview, staged, logs] = await Promise.all([
+      const [overview, staged] = await Promise.all([
         adminApi.getOverview(),
         adminApi.getStagedChanges(),
-        adminApi.getAuditLogs(),
       ]);
       setHealthStatus("connected");
       setData(overview);
       setStagedChanges(staged);
-      setAuditLogs(logs);
+      writeAdminCache(ADMIN_CACHE_KEYS.overview, overview);
+      writeAdminCache(ADMIN_CACHE_KEYS.staged, staged);
       setErrorBanner(null);
       setSelectedCurationId((prev) => {
         if (prev === "new") return "new";
         if (prev !== null && overview.curations.some((c) => c.id === prev)) return prev;
         return overview.curations[0]?.id ?? null;
       });
-      // Optional non-blocking version check (some adblockers block cross-origin /health)
+      // Non-blocking background refresh for audit logs & API version
+      void loadAuditLogs();
       adminApi
         .checkHealth()
         .then((health) => {
@@ -159,6 +199,7 @@ export function App() {
         });
     } catch (err) {
       if (err instanceof AdminAuthError) {
+        clearAdminCache();
         setAuthUser(null);
         setData(null);
         setStagedChanges([]);
@@ -171,7 +212,19 @@ export function App() {
         err instanceof Error ? err.message : "Could not connect to STOA Rust API"
       );
     }
+  }, [loadAuditLogs]);
+
+  // Wake API as soon as the Admin CMS loads (even while on sign-in screen)
+  useEffect(() => {
+    warmUpAdminApi();
   }, []);
+
+  // Refresh audit logs when opening the Audit Log section
+  useEffect(() => {
+    if (authUser && section === "audit") {
+      void loadAuditLogs();
+    }
+  }, [authUser, section, loadAuditLogs]);
 
   useEffect(() => {
     let active = true;
@@ -182,25 +235,61 @@ export function App() {
         return;
       }
       try {
-        const me = await adminApi.getMe();
+        // Run session verification, overview, and staged queue in parallel (no waterfall!)
+        const [me, overview, staged] = await Promise.all([
+          adminApi.getMe(),
+          adminApi.getOverview(),
+          adminApi.getStagedChanges(),
+        ]);
         if (!active) return;
         setAuthUser(me);
-        await loadAll();
+        setData(overview);
+        setStagedChanges(staged);
+        setHealthStatus("connected");
+        setErrorBanner(null);
+        writeAdminCache(ADMIN_CACHE_KEYS.authUser, me);
+        writeAdminCache(ADMIN_CACHE_KEYS.overview, overview);
+        writeAdminCache(ADMIN_CACHE_KEYS.staged, staged);
+        setSelectedCurationId((prev) => {
+          if (prev === "new") return "new";
+          if (prev !== null && overview.curations.some((c) => c.id === prev)) return prev;
+          return overview.curations[0]?.id ?? null;
+        });
+        void loadAuditLogs();
+        adminApi
+          .checkHealth()
+          .then((health) => {
+            if (active && health.version) setApiVersion(health.version);
+          })
+          .catch(() => {});
       } catch (err) {
         if (!active) return;
-        setAuthUser(null);
-        if (err instanceof Error) {
+        if (err instanceof AdminAuthError) {
+          clearAdminCache();
+          setAuthUser(null);
+          setData(null);
+          setStagedChanges([]);
           setLoginError(err.message);
+        } else if (!getCachedAdminUser()) {
+          setAuthUser(null);
+          if (err instanceof Error) {
+            setLoginError(err.message);
+          }
+        } else {
+          setHealthStatus("offline");
+          setErrorBanner(
+            err instanceof Error ? err.message : "Could not connect to STOA Rust API"
+          );
         }
       } finally {
         if (active) setAuthChecking(false);
       }
     };
-    init();
+    void init();
     return () => {
       active = false;
     };
-  }, [loadAll]);
+  }, [loadAuditLogs]);
 
   const handleAdminLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -213,6 +302,7 @@ export function App() {
     try {
       const user = await adminApi.login(loginIdentifier.trim(), loginPassword);
       setAuthUser(user);
+      writeAdminCache(ADMIN_CACHE_KEYS.authUser, user);
       setLoginPassword("");
       await loadAll();
     } catch (err) {
@@ -652,16 +742,18 @@ export function App() {
           />
         </Suspense>
 
-        <StagedChangesDrawer
-          open={stagedDrawerOpen}
-          items={stagedChanges}
-          busy={publishBusy}
-          onClose={() => setStagedDrawerOpen(false)}
-          onDiscardOne={handleDiscardStaged}
-          onDiscardAll={handleDiscardAllStaged}
-          onPreviewLiveApp={() => {}}
-          onPublishAll={handlePublishStaged}
-        />
+        <Suspense fallback={null}>
+          <StagedChangesDrawer
+            open={stagedDrawerOpen}
+            items={stagedChanges}
+            busy={publishBusy}
+            onClose={() => setStagedDrawerOpen(false)}
+            onDiscardOne={handleDiscardStaged}
+            onDiscardAll={handleDiscardAllStaged}
+            onPreviewLiveApp={() => {}}
+            onPublishAll={handlePublishStaged}
+          />
+        </Suspense>
       </div>
     );
   }
@@ -974,13 +1066,21 @@ export function App() {
 
           {/* Active Workspace */}
           {section === "audit" ? (
-            <AuditLogWorkspace
-              logs={auditLogs}
-              searchQuery={searchQuery}
-              onRefresh={() => {
-                void loadAll();
-              }}
-            />
+            <Suspense
+              fallback={
+                <div className="rounded-2xl border border-stone-border bg-surface p-8 text-center text-xs text-ink-muted">
+                  Loading Security &amp; Audit Log...
+                </div>
+              }
+            >
+              <AuditLogWorkspace
+                logs={auditLogs}
+                searchQuery={searchQuery}
+                onRefresh={() => {
+                  void loadAuditLogs();
+                }}
+              />
+            </Suspense>
           ) : !data ? (
             <div className="rounded-2xl border border-stone-border bg-surface p-10 text-center text-sm text-ink-muted">
               Loading STOA Canon from MySQL...
@@ -997,40 +1097,50 @@ export function App() {
               onDelete={handleDeleteCuration}
             />
           ) : (
-            <CatalogWorkspaces
-              section={section}
-              data={data}
-              searchQuery={searchQuery}
-              createNonce={createNonce}
-              onJumpSection={(target, curationId) => {
-                setSection(target);
-                if (curationId !== undefined) setSelectedCurationId(curationId);
-              }}
-              onSaveWork={handleSaveWork}
-              onDeleteWork={handleDeleteWork}
-              onSaveQuote={handleSaveQuote}
-              onDeleteQuote={handleDeleteQuote}
-              onSavePassage={handleSavePassage}
-              onDeletePassage={handleDeletePassage}
-              onSavePhilosopher={handleSavePhilosopher}
-              onDeletePhilosopher={handleDeletePhilosopher}
-              onSaveAnthology={handleSaveAnthology}
-              onDeleteAnthology={handleDeleteAnthology}
-            />
+            <Suspense
+              fallback={
+                <div className="rounded-2xl border border-stone-border bg-surface p-8 text-center text-xs text-ink-muted">
+                  Loading workspace...
+                </div>
+              }
+            >
+              <CatalogWorkspaces
+                section={section}
+                data={data}
+                searchQuery={searchQuery}
+                createNonce={createNonce}
+                onJumpSection={(target, curationId) => {
+                  setSection(target);
+                  if (curationId !== undefined) setSelectedCurationId(curationId);
+                }}
+                onSaveWork={handleSaveWork}
+                onDeleteWork={handleDeleteWork}
+                onSaveQuote={handleSaveQuote}
+                onDeleteQuote={handleDeleteQuote}
+                onSavePassage={handleSavePassage}
+                onDeletePassage={handleDeletePassage}
+                onSavePhilosopher={handleSavePhilosopher}
+                onDeletePhilosopher={handleDeletePhilosopher}
+                onSaveAnthology={handleSaveAnthology}
+                onDeleteAnthology={handleDeleteAnthology}
+              />
+            </Suspense>
           )}
         </main>
       </div>
 
-      <StagedChangesDrawer
-        open={stagedDrawerOpen}
-        items={stagedChanges}
-        busy={publishBusy}
-        onClose={() => setStagedDrawerOpen(false)}
-        onDiscardOne={handleDiscardStaged}
-        onDiscardAll={handleDiscardAllStaged}
-        onPreviewLiveApp={handleOpenLivePreview}
-        onPublishAll={handlePublishStaged}
-      />
+      <Suspense fallback={null}>
+        <StagedChangesDrawer
+          open={stagedDrawerOpen}
+          items={stagedChanges}
+          busy={publishBusy}
+          onClose={() => setStagedDrawerOpen(false)}
+          onDiscardOne={handleDiscardStaged}
+          onDiscardAll={handleDiscardAllStaged}
+          onPreviewLiveApp={handleOpenLivePreview}
+          onPublishAll={handlePublishStaged}
+        />
+      </Suspense>
     </div>
   );
 }

@@ -162,7 +162,7 @@ function isNetworkFailure(err: unknown): boolean {
 async function fetchJsonWithTimeout<T>(
   path: string,
   init?: RequestInit & { skipAuth?: boolean },
-  timeoutMs = 60000
+  timeoutMs = 20_000
 ): Promise<T> {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -613,7 +613,7 @@ export const stoaApi = {
         method: "POST",
         body: JSON.stringify(payload),
       },
-      15_000
+      25_000
     );
     setAuthToken(data.token);
     setCachedProfile(data.profile);
@@ -627,7 +627,7 @@ export const stoaApi = {
         method: "POST",
         body: JSON.stringify(payload),
       },
-      15_000
+      25_000
     );
     setAuthToken(data.token);
     setCachedProfile(data.profile);

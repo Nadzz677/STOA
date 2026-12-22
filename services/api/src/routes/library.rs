@@ -273,6 +273,67 @@ pub async fn get_work_reader(
     headers: HeaderMap,
     Path(slug): Path<String>,
 ) -> Result<Json<WorkReaderResponseDto>, AppError> {
+    if let Some((work, passages)) = state.get_cached_work_static(&slug) {
+        let (user_id, _) = resolve_optional_user_or_guest(&state.db, &headers).await?;
+        #[derive(sqlx::FromRow)]
+        struct ProgressRow {
+            work_id: u64,
+            work_slug: String,
+            work_title: String,
+            philosopher_name: String,
+            current_passage_id: u64,
+            section_ref: String,
+            excerpt: String,
+            progress_percent: u8,
+            minutes_remaining: u16,
+            status: String,
+        }
+        let progress_row: Option<ProgressRow> = sqlx::query_as(
+            r#"
+            SELECT
+                urp.work_id,
+                w.slug AS work_slug,
+                w.title AS work_title,
+                ph.name AS philosopher_name,
+                urp.current_passage_id,
+                pa.section_ref,
+                pa.excerpt,
+                urp.progress_percent,
+                urp.minutes_remaining,
+                urp.status
+            FROM user_reading_progress urp
+            INNER JOIN works w ON w.id = urp.work_id
+            INNER JOIN philosophers ph ON ph.id = w.philosopher_id
+            INNER JOIN passages pa ON pa.id = urp.current_passage_id
+            WHERE urp.user_id = ? AND urp.work_id = ?
+            LIMIT 1
+            "#,
+        )
+        .bind(user_id)
+        .bind(work.id)
+        .fetch_optional(&state.db)
+        .await?;
+
+        let active_progress = progress_row.map(|p| ReadingProgressDto {
+            work_id: p.work_id,
+            work_slug: p.work_slug,
+            work_title: p.work_title,
+            philosopher_name: p.philosopher_name,
+            current_passage_id: p.current_passage_id,
+            section_ref: p.section_ref,
+            excerpt: p.excerpt,
+            progress_percent: p.progress_percent,
+            minutes_remaining: p.minutes_remaining,
+            status: p.status,
+        });
+
+        return Ok(Json(WorkReaderResponseDto {
+            work,
+            passages,
+            active_progress,
+        }));
+    }
+
     let user_fut = resolve_optional_user_or_guest(&state.db, &headers);
     let work_fut = async {
         sqlx::query!(
@@ -381,7 +442,7 @@ pub async fn get_work_reader(
 
     let (passage_rows, progress_row) = tokio::try_join!(passages_fut, progress_fut)?;
 
-    let passages = passage_rows
+    let passages: Vec<PassageDetailDto> = passage_rows
         .into_iter()
         .map(|pa| PassageDetailDto {
             id: pa.id,
@@ -413,6 +474,8 @@ pub async fn get_work_reader(
         status: p.status,
     });
 
+    state.set_cached_work_static(slug, work.clone(), passages.clone());
+
     Ok(Json(WorkReaderResponseDto {
         work,
         passages,
@@ -424,6 +487,13 @@ pub async fn get_anthology_reader(
     State(state): State<AppState>,
     Path(slug): Path<String>,
 ) -> Result<Json<AnthologyReaderResponseDto>, AppError> {
+    if let Some((anthology, passages)) = state.get_cached_anthology_static(&slug) {
+        return Ok(Json(AnthologyReaderResponseDto {
+            anthology,
+            passages,
+        }));
+    }
+
     let anthology_row = sqlx::query!(
         r#"
         SELECT
@@ -484,7 +554,7 @@ pub async fn get_anthology_reader(
     .fetch_all(&state.db)
     .await?;
 
-    let passages = passage_rows
+    let passages: Vec<PassageDetailDto> = passage_rows
         .into_iter()
         .map(|pa| PassageDetailDto {
             id: pa.id,
@@ -502,6 +572,8 @@ pub async fn get_anthology_reader(
             is_daily_discourse: pa.is_daily_discourse,
         })
         .collect();
+
+    state.set_cached_anthology_static(slug, anthology.clone(), passages.clone());
 
     Ok(Json(AnthologyReaderResponseDto {
         anthology,

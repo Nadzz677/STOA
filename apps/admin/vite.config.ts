@@ -25,6 +25,16 @@ export default defineConfig({
       "lucide-react": resolve(__dirname, "./node_modules/lucide-react"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          "react-vendor": ["react", "react-dom"],
+          icons: ["lucide-react"],
+        },
+      },
+    },
+  },
   server: {
     port: 5174,
     strictPort: true,
