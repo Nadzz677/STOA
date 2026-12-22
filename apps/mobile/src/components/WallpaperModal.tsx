@@ -1,6 +1,16 @@
 import React, { useEffect, useState } from "react";
-import { Download, Sparkles, X } from "lucide-react";
+import { Check, Download, Share2, Sparkles, X } from "lucide-react";
 import type { QuoteDto } from "../types/api";
+
+interface StoaAndroidBridge {
+  saveImage: (base64Png: string, fileName: string) => string;
+}
+
+declare global {
+  interface Window {
+    StoaAndroidBridge?: StoaAndroidBridge;
+  }
+}
 
 interface WallpaperModalProps {
   quote: QuoteDto | null;
@@ -76,10 +86,158 @@ function wrapCanvasLines(
   return lines;
 }
 
+async function waitForFontsWithTimeout(timeoutMs = 1500): Promise<void> {
+  if (!document.fonts?.ready) return;
+  await Promise.race([
+    document.fonts.ready.catch(() => undefined),
+    new Promise<void>((resolve) => window.setTimeout(resolve, timeoutMs)),
+  ]);
+}
+
+function buildSafeFileName(quote: QuoteDto, aspectId: string): string {
+  const safeSlug =
+    quote.philosopherSlug
+      .replace(/[^a-z0-9-]/gi, "-")
+      .toLowerCase()
+      .slice(0, 48) || "quote";
+  return `stoa-${safeSlug}-${quote.id}-${aspectId}.png`;
+}
+
+async function renderWallpaperCanvas(
+  quote: QuoteDto,
+  theme: (typeof THEMES)[number],
+  aspect: (typeof ASPECTS)[number]
+): Promise<HTMLCanvasElement> {
+  await waitForFontsWithTimeout();
+
+  const canvas = document.createElement("canvas");
+  canvas.width = aspect.width;
+  canvas.height = aspect.height;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Canvas rendering unavailable on this device.");
+  }
+
+  // Base background
+  ctx.fillStyle = theme.bg;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // Subtle paper grain speckles
+  ctx.fillStyle = theme.grain;
+  for (let i = 0; i < 4200; i += 1) {
+    const gx = (i * 7919) % canvas.width;
+    const gy = (i * 104729) % canvas.height;
+    ctx.fillRect(gx, gy, 2, 2);
+  }
+
+  // Outer and inner classical hairline borders
+  const pad = 54;
+  ctx.strokeStyle = theme.frame;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2);
+  ctx.strokeRect(
+    pad + 14,
+    pad + 14,
+    canvas.width - (pad + 14) * 2,
+    canvas.height - (pad + 14) * 2
+  );
+
+  // Header emblem + STOA • Virtue
+  const topY = aspect.id === "lockscreen" ? 260 : 170;
+  ctx.fillStyle = theme.accent;
+  ctx.textAlign = "center";
+  ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
+  ctx.fillText(
+    `STOA  •  ${quote.virtueGreek.toUpperCase()}`,
+    canvas.width / 2,
+    topY
+  );
+
+  // Minimalist Doric divider
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2 - 48, topY + 34);
+  ctx.lineTo(canvas.width / 2 + 48, topY + 34);
+  ctx.stroke();
+
+  // Auto-fit quote font size so long quotes never collide with header/footer
+  const footerY = aspect.id === "lockscreen" ? canvas.height - 290 : canvas.height - 190;
+  const maxBodyHeight = footerY - topY - 190;
+  let quoteFontSize = quote.body.length > 110 ? 52 : 60;
+  let lineHeight = Math.round(quoteFontSize * 1.42);
+  let lines: string[] = [];
+
+  while (quoteFontSize >= 32) {
+    ctx.font = `400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
+    lines = wrapCanvasLines(ctx, `“${quote.body}”`, canvas.width - 230);
+    lineHeight = Math.round(quoteFontSize * 1.42);
+    if (lines.length * lineHeight <= maxBodyHeight) {
+      break;
+    }
+    quoteFontSize -= 4;
+  }
+
+  ctx.fillStyle = theme.text;
+  const totalTextHeight = lines.length * lineHeight;
+  const startY = canvas.height / 2 - totalTextHeight / 2 + lineHeight * 0.35;
+
+  lines.forEach((line, idx) => {
+    ctx.fillText(line, canvas.width / 2, startY + idx * lineHeight);
+  });
+
+  // Bottom rule, author & wrapped citation
+  ctx.strokeStyle = theme.accent;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(canvas.width / 2 - 36, footerY - 56);
+  ctx.lineTo(canvas.width / 2 + 36, footerY - 56);
+  ctx.stroke();
+
+  ctx.fillStyle = theme.text;
+  ctx.font = '500 34px "Newsreader", Georgia, serif';
+  ctx.fillText(quote.philosopherName, canvas.width / 2, footerY);
+
+  ctx.fillStyle = theme.accent;
+  ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
+  const citationLines = wrapCanvasLines(ctx, quote.citation.toUpperCase(), canvas.width - 220);
+  citationLines.slice(0, 2).forEach((line, idx) => {
+    ctx.fillText(line, canvas.width / 2, footerY + 42 + idx * 30);
+  });
+
+  return canvas;
+}
+
+function canvasToBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (blob) {
+        resolve(blob);
+      } else {
+        reject(new Error("Failed to encode wallpaper PNG."));
+      }
+    }, "image/png");
+  });
+}
+
+function triggerBrowserDownload(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.rel = "noopener";
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
 export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }) => {
   const [themeIndex, setThemeIndex] = useState(0);
   const [aspectIndex, setAspectIndex] = useState(0);
   const [exporting, setExporting] = useState(false);
+  const [sharing, setSharing] = useState(false);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
@@ -101,128 +259,53 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
 
   const theme = THEMES[themeIndex];
   const aspect = ASPECTS[aspectIndex];
+  const supportsWebShare =
+    typeof navigator !== "undefined" && typeof navigator.share === "function";
 
-  const handleExportPng = async () => {
+  const handleSavePng = async () => {
     setExporting(true);
     setExportError(null);
     setExportMessage(null);
     try {
-      if (document.fonts?.ready) {
-        await document.fonts.ready;
-      }
+      const canvas = await renderWallpaperCanvas(quote, theme, aspect);
+      const fileName = buildSafeFileName(quote, aspect.id);
 
-      const canvas = document.createElement("canvas");
-      canvas.width = aspect.width;
-      canvas.height = aspect.height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) {
-        setExportError("Canvas rendering unavailable on this device.");
-        return;
-      }
-
-      // Base background
-      ctx.fillStyle = theme.bg;
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      // Subtle paper grain speckles
-      ctx.fillStyle = theme.grain;
-      for (let i = 0; i < 4200; i += 1) {
-        const gx = (i * 7919) % canvas.width;
-        const gy = (i * 104729) % canvas.height;
-        ctx.fillRect(gx, gy, 2, 2);
-      }
-
-      // Outer and inner classical hairline borders
-      const pad = 54;
-      ctx.strokeStyle = theme.frame;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(pad, pad, canvas.width - pad * 2, canvas.height - pad * 2);
-      ctx.strokeRect(
-        pad + 14,
-        pad + 14,
-        canvas.width - (pad + 14) * 2,
-        canvas.height - (pad + 14) * 2
-      );
-
-      // Header emblem + STOA • Virtue
-      const topY = aspect.id === "lockscreen" ? 260 : 170;
-      ctx.fillStyle = theme.accent;
-      ctx.textAlign = "center";
-      ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(
-        `STOA  •  ${quote.virtueGreek.toUpperCase()}`,
-        canvas.width / 2,
-        topY
-      );
-
-      // Minimalist Doric pediment divider
-      ctx.strokeStyle = theme.accent;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(canvas.width / 2 - 48, topY + 34);
-      ctx.lineTo(canvas.width / 2 + 48, topY + 34);
-      ctx.stroke();
-
-      // Auto-fit quote font size so long quotes never collide with header/footer
-      const footerY = aspect.id === "lockscreen" ? canvas.height - 290 : canvas.height - 190;
-      const maxBodyHeight = footerY - topY - 190;
-      let quoteFontSize = quote.body.length > 110 ? 52 : 60;
-      let lineHeight = Math.round(quoteFontSize * 1.42);
-      let lines: string[] = [];
-
-      while (quoteFontSize >= 32) {
-        ctx.font = `400 ${quoteFontSize}px "Newsreader", Georgia, serif`;
-        lines = wrapCanvasLines(ctx, `“${quote.body}”`, canvas.width - 230);
-        lineHeight = Math.round(quoteFontSize * 1.42);
-        if (lines.length * lineHeight <= maxBodyHeight) {
-          break;
+      // 1. Native Android Tauri WebView bridge -> saves straight to Gallery (Pictures/STOA)
+      if (typeof window.StoaAndroidBridge?.saveImage === "function") {
+        const dataUrl = canvas.toDataURL("image/png");
+        const result = window.StoaAndroidBridge.saveImage(dataUrl, fileName);
+        if (result === "OK") {
+          setExportMessage("Saved to Gallery (Pictures/STOA)");
+          return;
         }
-        quoteFontSize -= 4;
+        const detail = result.startsWith("ERROR:") ? result.slice(6) : result;
+        throw new Error(detail || "Android gallery save failed");
       }
 
-      ctx.fillStyle = theme.text;
-      const totalTextHeight = lines.length * lineHeight;
-      const startY = canvas.height / 2 - totalTextHeight / 2 + lineHeight * 0.35;
-
-      lines.forEach((line, idx) => {
-        ctx.fillText(line, canvas.width / 2, startY + idx * lineHeight);
-      });
-
-      // Bottom rule, author & citation
-      ctx.strokeStyle = theme.accent;
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(canvas.width / 2 - 36, footerY - 56);
-      ctx.lineTo(canvas.width / 2 + 36, footerY - 56);
-      ctx.stroke();
-
-      ctx.fillStyle = theme.text;
-      ctx.font = '500 34px "Newsreader", Georgia, serif';
-      ctx.fillText(quote.philosopherName, canvas.width / 2, footerY);
-
-      ctx.fillStyle = theme.accent;
-      ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-      ctx.fillText(quote.citation.toUpperCase(), canvas.width / 2, footerY + 42);
-
-      const blob = await new Promise<Blob | null>((resolve) =>
-        canvas.toBlob(resolve, "image/png")
+      // 2. Web / Desktop browser download
+      const blob = await canvasToBlob(canvas);
+      triggerBrowserDownload(blob, fileName);
+      setExportMessage(`Saved ${aspect.width}×${aspect.height} PNG`);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : "Could not export wallpaper image on this device."
       );
-      if (!blob) {
-        setExportError("Failed to encode wallpaper PNG.");
-        return;
-      }
+    } finally {
+      setExporting(false);
+    }
+  };
 
-      const safeSlug =
-        quote.philosopherSlug
-          .replace(/[^a-z0-9-]/gi, "-")
-          .toLowerCase()
-          .slice(0, 64) || "quote";
-      const fileName = `stoa-${safeSlug}-${aspect.id}.png`;
+  const handleSharePng = async () => {
+    setSharing(true);
+    setExportError(null);
+    setExportMessage(null);
+    try {
+      const canvas = await renderWallpaperCanvas(quote, theme, aspect);
+      const fileName = buildSafeFileName(quote, aspect.id);
+      const blob = await canvasToBlob(canvas);
       const file = new File([blob], fileName, { type: "image/png" });
 
       if (
-        typeof navigator !== "undefined" &&
-        typeof navigator.share === "function" &&
         typeof navigator.canShare === "function" &&
         navigator.canShare({ files: [file] })
       ) {
@@ -231,27 +314,19 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
           title: `STOA — ${quote.philosopherName}`,
         });
         setExportMessage(`Shared ${aspect.width}×${aspect.height} PNG`);
-        return;
+      } else {
+        triggerBrowserDownload(blob, fileName);
+        setExportMessage(`Saved ${aspect.width}×${aspect.height} PNG`);
       }
-
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = fileName;
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-
-      setExportMessage(`Saved ${aspect.width}×${aspect.height} PNG`);
     } catch (err) {
       if (err instanceof Error && err.name === "AbortError") {
         return;
       }
-      setExportError("Could not export wallpaper image on this device.");
+      setExportError(
+        err instanceof Error ? err.message : "Could not share wallpaper on this device."
+      );
     } finally {
-      setExporting(false);
+      setSharing(false);
     }
   };
 
@@ -347,17 +422,37 @@ export const WallpaperModal: React.FC<WallpaperModalProps> = ({ quote, onClose }
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={exporting}
-          onClick={handleExportPng}
-          className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-bronze py-3 text-sm font-semibold text-surface transition hover:bg-bronze-hover disabled:opacity-60"
-        >
-          <Download className="h-4 w-4" />
-          {exporting
-            ? "Rendering PNG..."
-            : exportMessage ?? `Export ${aspect.width}×${aspect.height} PNG`}
-        </button>
+        {exportMessage && (
+          <div className="mt-3 flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800">
+            <Check className="h-3.5 w-3.5" />
+            {exportMessage}
+          </div>
+        )}
+
+        <div className="mt-3 flex gap-2">
+          <button
+            type="button"
+            disabled={exporting || sharing}
+            onClick={handleSavePng}
+            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-bronze py-3 text-sm font-semibold text-surface transition hover:bg-bronze-hover disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" />
+            {exporting ? "Saving PNG..." : `Export ${aspect.width}×${aspect.height}`}
+          </button>
+
+          {supportsWebShare && (
+            <button
+              type="button"
+              disabled={exporting || sharing}
+              onClick={handleSharePng}
+              aria-label="Share wallpaper PNG"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-stone-border bg-surface px-3.5 py-3 text-xs font-semibold text-ink transition hover:border-bronze disabled:opacity-60"
+            >
+              <Share2 className="h-4 w-4 text-bronze" />
+              {sharing ? "..." : "Share"}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

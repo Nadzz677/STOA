@@ -51,7 +51,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 }) => {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const hasActiveFilter = selectedCategory !== "ALL";
-  const featuredCanonicalWorks = data.canonicalWorks.slice(0, 4);
+  const featuredCanonicalWorks = data.canonicalWorks.slice(0, 6);
   const fullWorkCount = Math.max(data.canonicalWorks.length, totalCanonicalCount ?? 0);
   const completedWorks = data.completedWorks ?? [];
   const completedIds = new Set(completedWorks.map((w) => w.id));
@@ -198,7 +198,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </section>
       )}
 
-      {/* Canonical Works 2x2 Grid (Strictly 4 Featured; SEE ALL opens dedicated page) */}
+      {/* Canonical Works 2x3 Grid (Strictly 6 Featured; SEE ALL opens dedicated page) */}
       <section>
         <div className="mb-3 flex items-end justify-between">
           <div>

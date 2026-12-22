@@ -54,11 +54,11 @@ const loadPassageReaderSheet = () =>
     default: m.PassageReaderSheet,
   }));
 const PassageReaderSheet = lazy(loadPassageReaderSheet);
-const AllCanonicalWorksPage = lazy(() =>
+const loadAllCanonicalWorksPage = () =>
   import("./components/AllCanonicalWorksPage").then((m) => ({
     default: m.AllCanonicalWorksPage,
-  }))
-);
+  }));
+const AllCanonicalWorksPage = lazy(loadAllCanonicalWorksPage);
 const CompletedWorksPage = lazy(() =>
   import("./components/CompletedWorksPage").then((m) => ({
     default: m.CompletedWorksPage,
@@ -348,11 +348,12 @@ export function App({
     });
   }, []);
 
-  // Warm up API connection and prefetch reader chunk on idle
+  // Warm up API connection and prefetch reader/catalog chunks on idle
   useEffect(() => {
     warmUpApi();
     const timer = window.setTimeout(() => {
       void loadPassageReaderSheet();
+      void loadAllCanonicalWorksPage();
     }, 600);
     return () => window.clearTimeout(timer);
   }, []);
@@ -994,7 +995,11 @@ export function App({
         <AllCanonicalWorksPage
           open={allWorksOpen}
           previewMode={previewMode}
-          works={allWorksList}
+          works={
+            allWorksList.length >= libraryData.canonicalWorks.length
+              ? allWorksList
+              : libraryData.canonicalWorks
+          }
           completedWorkIds={new Set((libraryData.completedWorks ?? []).map((w) => w.id))}
           categories={libraryData.categories}
           initialCategory={libraryCategory}
